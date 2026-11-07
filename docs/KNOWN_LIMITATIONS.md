@@ -20,7 +20,7 @@ Honest list of what this version does not do, or does only partly.
 
 ## Posters
 - One sheet per poster; no multi-panel or tiled prints.
-- No poster print-shop presets: bleed defaults to 0.125 in and is editable in the Print tab.
+- No poster print-shop presets: bleed defaults to 0.125 in and is editable in Print › Setup.
 - Re-flowing a collage (style, spacing, border, size) replaces manual moves on the sheet; undo restores them.
 
 ## Curation

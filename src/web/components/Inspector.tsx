@@ -28,48 +28,60 @@ import { StickersPanel } from './StickersPanel';
 import { PatternField } from './PatternField';
 import { TemplatePicker } from './TemplatePicker';
 
-// The right-hand panel: four tabs that never change name — Layout (the poster or page itself),
-// Photo (the selected photo, and all photos), Elements (text, shapes and the rest: add and edit),
-// Preflight — each with its own sections in a rail down the left. Layers sit underneath, in a dock
-// whose height you drag.
+// The right-hand panel. Five sections across the top that never change name, each with its own
+// colour: Layout (the page or poster itself), Photo (the selected photo, and all photos), Text,
+// Elements (shapes and everything else you can place) and Print. Each section's tools sit on binder
+// tabs joined to the sheet below. Layers sit underneath, in a dock whose height you drag.
 
-type Top = 'layout' | 'photo' | 'elements' | 'preflight';
-type PosterSide = 'collage' | 'templates' | 'background' | 'colour' | 'sheet';
-type BookSide = 'page' | 'draft' | 'templates' | 'colour' | 'book';
-type PhotoSide = 'photo' | 'adjust' | 'cutout' | 'position';
-type ElementsSide = 'selected' | AddSection | 'looks' | 'stickers' | 'type';
+type Section = 'layout' | 'photo' | 'text' | 'elements' | 'print';
+type PosterTab = 'collage' | 'templates' | 'background' | 'sheet';
+type BookTab = 'page' | 'draft' | 'templates' | 'style';
+type PhotoTab = 'photo' | 'adjust' | 'cutout' | 'position' | 'colour';
+type TextTab = 'add' | 'looks' | 'text' | 'effects' | 'position' | 'type';
+type ElementsTab = 'selected' | Exclude<AddSection, 'text'> | 'stickers';
+type PrintTab = 'preflight' | 'setup' | 'versions';
 
-/** Sub-tabs inside the text, shape and calendar panels (remembered per kind while you work). */
-type Sub = { image: 'photo' | 'adjust' | 'cutout' | 'position'; text: 'text' | 'effects' | 'position'; shape: 'shape' | 'position'; calendar: 'calendar' | 'position' };
-const DEFAULT_SUB: Sub = { image: 'photo', text: 'text', shape: 'shape', calendar: 'calendar' };
+const SECTIONS: { id: Section; label: string; icon: string; title: string }[] = [
+  { id: 'layout', label: 'Layout', icon: 'layout', title: 'Layout: pages, drafts, templates and the overall style' },
+  { id: 'photo', label: 'Photo', icon: 'image', title: 'Photo: crop, adjust and cut out photos, and set the colour of them all' },
+  { id: 'text', label: 'Text', icon: 'text', title: 'Text: add and edit text, finished looks, and fonts for the whole project' },
+  { id: 'elements', label: 'Elements', icon: 'shape', title: 'Elements: shapes, stickers, calendars, maps and ready-made pages' },
+  { id: 'print', label: 'Print', icon: 'printer', title: 'Print: check for problems, print settings and version history' },
+];
 
-interface RailItem<T extends string> {
+/** Tabs that act on the selected text box, so they wait until there is one. */
+const TEXT_SELECTION_TABS: readonly TextTab[] = ['text', 'effects', 'position'];
+
+interface BinderTab<T extends string> {
   id: T;
   label: string;
-  icon: string;
+  title?: string;
   dim?: boolean;
+  disabled?: boolean;
+  pill?: React.ReactNode;
 }
 
-function SideRail<T extends string>({ items, value, onChange, label }: { items: RailItem<T>[]; value: T; onChange: (v: T) => void; label: string }) {
+function BinderTabs<T extends string>({ items, value, onChange, label }: { items: BinderTab<T>[]; value: T; onChange: (v: T) => void; label: string }) {
   return (
-    <nav className="side-rail" role="tablist" aria-label={label} aria-orientation="vertical">
+    <div className="binder-tabs" role="tablist" aria-label={label}>
       {items.map((x) => (
-        <button key={x.id} role="tab" aria-selected={value === x.id} className={`${value === x.id ? 'on' : ''} ${x.dim ? 'dim' : ''}`} onClick={() => onChange(x.id)} title={x.label}>
-          <Icon name={x.icon} size={17} />
-          <span>{x.label}</span>
+        <button key={x.id} role="tab" aria-selected={value === x.id} disabled={x.disabled} title={x.title} className={`${value === x.id ? 'on' : ''} ${x.dim ? 'dim' : ''}`} onClick={() => onChange(x.id)}>
+          <span className="binder-label">{x.label}</span>
+          {x.pill}
         </button>
       ))}
-    </nav>
+    </div>
   );
 }
 
 export function Inspector({ issueCount }: { issueCount: { error: number; warning: number } }) {
-  const [top, setTop] = useState<Top>('layout');
-  const [posterSide, setPosterSide] = useState<PosterSide>('collage');
-  const [bookSide, setBookSide] = useState<BookSide>('page');
-  const [photoSide, setPhotoSide] = useState<PhotoSide>('photo');
-  const [elementsSide, setElementsSide] = useState<ElementsSide>('text');
-  const [sub, setSub] = useState<Sub>(DEFAULT_SUB);
+  const [section, setSection] = useState<Section>('layout');
+  const [posterTab, setPosterTab] = useState<PosterTab>('collage');
+  const [bookTab, setBookTab] = useState<BookTab>('page');
+  const [photoTab, setPhotoTab] = useState<PhotoTab>('photo');
+  const [textTab, setTextTab] = useState<TextTab>('add');
+  const [elementsTab, setElementsTab] = useState<ElementsTab>('shapes');
+  const [printTab, setPrintTab] = useState<PrintTab>('preflight');
   const selected = useEditor(selectedElement);
   const multiCount = useEditor((s) => s.multi.length);
   const onCover = useEditor((s) => s.currentSpread === COVER_INDEX);
@@ -85,112 +97,145 @@ export function Inspector({ issueCount }: { issueCount: { error: number; warning
     const els = findSurface(s.doc, s.selection.spreadId)?.surface.elements ?? [];
     return s.multi.every((id) => els.find((e) => e.id === id)?.type === 'image');
   });
-  const otherSelected = !!selected && (multiCount > 1 || selected.type !== 'image');
+  const textSelected = multiCount <= 1 && selected?.type === 'text';
+  // Shapes, calendars, maps, and any selection of several things that aren't all photos.
+  const otherSelected = !!selected && !photoSelected && !photosSelected && !textSelected;
 
   useEffect(() => {
     if (!collageFocus) return;
-    setTop('layout');
-    setPosterSide('collage');
+    setSection('layout');
+    setPosterTab('collage');
   }, [collageFocus]);
   useEffect(() => {
     if (!draftFocus) return;
-    setTop('layout');
-    setBookSide('draft');
+    setSection('layout');
+    setBookTab('draft');
   }, [draftFocus]);
-  // Selecting something brings up its controls: photos in Photo, everything else in Elements.
-  // Clicking away goes back to the tab you were on, if the selection is what switched it.
-  const returnTo = useRef<{ from: Top; to: Top } | null>(null);
+  // Selecting something brings up its controls: photos in Photo, text in Text, the rest in Elements.
+  // Clicking away goes back to the section you were on, if the selection is what switched it.
+  const returnTo = useRef<{ from: Section; to: Section } | null>(null);
   useEffect(() => {
     if (!selected) {
       const r = returnTo.current;
       returnTo.current = null;
-      if (r) setTop((t) => (t === r.to ? r.from : t));
+      if (r) setSection((t) => (t === r.to ? r.from : t));
       return;
     }
-    const to: Top = photoSelected || photosSelected ? 'photo' : 'elements';
-    if (photosSelected) setPhotoSide('adjust');
-    else if (!photoSelected) setElementsSide('selected');
-    setTop((t) => {
+    const to: Section = photoSelected || photosSelected ? 'photo' : textSelected ? 'text' : 'elements';
+    // Tabs that already work on the selection stay put; the others give way to the editing controls.
+    if (photosSelected) setPhotoTab((t) => (t === 'position' ? t : 'adjust'));
+    else if (photoSelected) setPhotoTab((t) => (t === 'colour' ? 'adjust' : t));
+    else if (textSelected) setTextTab((t) => (t === 'add' || t === 'type' ? 'text' : t));
+    else setElementsTab('selected');
+    setSection((t) => {
       if (t !== to) returnTo.current = { from: returnTo.current?.from ?? t, to };
       return to;
     });
-  }, [selected?.id, multiCount > 1]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [selected?.id, multiCount > 1, photosSelected]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (!otherSelected) setElementsSide((e) => (e === 'selected' ? 'text' : e));
+    if (!otherSelected) setElementsTab((e) => (e === 'selected' ? 'shapes' : e));
   }, [otherSelected]);
 
-  const layoutItems: RailItem<string>[] = poster
-    ? [{ id: 'collage', label: 'Collage', icon: 'grid' }, { id: 'templates', label: 'Templates', icon: 'sparkle' }, { id: 'background', label: 'Background', icon: 'image' }, { id: 'colour', label: 'Colour', icon: 'palette' }, { id: 'sheet', label: 'Sheet', icon: 'fit' }]
-    : [{ id: 'page', label: onCover ? 'Cover' : 'Page', icon: 'spread' }, { id: 'draft', label: 'Draft', icon: 'shuffle' }, { id: 'templates', label: 'Templates', icon: 'sparkle' }, { id: 'colour', label: 'Colour', icon: 'palette' }, { id: 'book', label: 'Book', icon: 'page' }];
-  const photoItems: RailItem<PhotoSide>[] = [
-    { id: 'photo', label: 'Photo', icon: 'crop', dim: !photoSelected },
-    { id: 'adjust', label: 'Adjust', icon: 'sliders', dim: !photoSelected && !photosSelected },
-    { id: 'cutout', label: 'Cut-out', icon: 'shape', dim: !photoSelected },
-    { id: 'position', label: 'Position', icon: 'move', dim: !photoSelected },
+  const layoutTabs: BinderTab<string>[] = poster
+    ? [{ id: 'collage', label: 'Collage' }, { id: 'templates', label: 'Templates' }, { id: 'background', label: 'Background' }, { id: 'sheet', label: 'Sheet' }]
+    : [{ id: 'page', label: onCover ? 'Cover' : 'Page' }, { id: 'draft', label: 'Draft' }, { id: 'templates', label: 'Templates' }, { id: 'style', label: 'Style' }];
+  const photoTabs: BinderTab<PhotoTab>[] = [
+    { id: 'photo', label: 'Crop', dim: !photoSelected },
+    { id: 'adjust', label: 'Adjust', dim: !photoSelected && !photosSelected },
+    { id: 'cutout', label: 'Cut-out', dim: !photoSelected },
+    { id: 'position', label: 'Position', dim: !photoSelected && !photosSelected },
+    { id: 'colour', label: 'Colour', title: `Grade every photo on the ${poster ? 'poster' : 'spread or in the book'}` },
   ];
-  const elementItems: RailItem<ElementsSide>[] = [
-    ...(otherSelected ? [{ id: 'selected' as const, label: 'Selected', icon: 'select' }] : []),
-    ...addSections(doc, index).flatMap((x): RailItem<ElementsSide>[] => {
-      const item: RailItem<ElementsSide> = { id: x.id, label: x.label, icon: ({ text: 'text', shapes: 'shape', calendar: 'calendar', map: 'map', pages: 'page' } as const)[x.id] };
-      if (x.id === 'text') return [item, { id: 'looks', label: 'Looks', icon: 'sparkle' }];
-      if (x.id === 'shapes') return [item, { id: 'stickers', label: 'Stickers', icon: 'star' }];
-      return [item];
+  const needsText = textSelected ? undefined : 'Select a text box first';
+  const textTabs: BinderTab<TextTab>[] = [
+    { id: 'add', label: 'Add' },
+    { id: 'looks', label: 'Looks' },
+    { id: 'text', label: 'Edit', disabled: !textSelected, title: needsText },
+    { id: 'effects', label: 'Effects', disabled: !textSelected, title: needsText },
+    { id: 'position', label: 'Position', disabled: !textSelected, title: needsText },
+    { id: 'type', label: 'Type', title: 'Fonts and text styles for the whole project' },
+  ];
+  // Without a text box selected, its tabs are off: show Add rather than a dead end.
+  const shownTextTab: TextTab = !textSelected && TEXT_SELECTION_TABS.includes(textTab) ? 'add' : textTab;
+  const elementTabs: BinderTab<ElementsTab>[] = [
+    ...(otherSelected ? [{ id: 'selected' as const, label: 'Selected' }] : []),
+    ...addSections(doc, index).flatMap((x): BinderTab<ElementsTab>[] => {
+      if (x.id === 'text') return [];
+      if (x.id === 'shapes') return [{ id: x.id, label: x.label }, { id: 'stickers', label: 'Stickers' }];
+      return [{ id: x.id, label: x.label }];
     }),
-    { id: 'type', label: 'Type', icon: 'type' },
+  ];
+  const shownElementsTab: ElementsTab = elementTabs.some((x) => x.id === elementsTab) ? elementsTab : 'shapes';
+  const printTabs: BinderTab<PrintTab>[] = [
+    {
+      id: 'preflight', label: 'Preflight',
+      pill: issueCount.error > 0 ? <span className="pill pill-error">{issueCount.error}</span> : issueCount.warning > 0 ? <span className="pill pill-warn">{issueCount.warning}</span> : <span className="pill pill-ok"><Icon name="check" size={11} /></span>,
+    },
+    { id: 'setup', label: 'Setup' },
+    { id: 'versions', label: 'Versions' },
   ];
 
-  const layoutSide = poster ? posterSide : bookSide;
+  const layoutTab = poster ? posterTab : bookTab;
   return (
-    <aside className="inspector">
-      <div className="tabs" role="tablist" aria-label="Panels">
-        {([['layout', 'Layout'], ['photo', 'Photo'], ['elements', 'Elements']] as const).map(([id, label]) => (
-          <button key={id} role="tab" aria-selected={top === id} className={top === id ? 'on' : ''} onClick={() => { returnTo.current = null; setTop(id); }}>{label}</button>
-        ))}
-        <button role="tab" aria-selected={top === 'preflight'} className={top === 'preflight' ? 'on' : ''} onClick={() => { returnTo.current = null; setTop('preflight'); }}>
-          Preflight
-          {issueCount.error > 0 ? <span className="pill pill-error">{issueCount.error}</span> : issueCount.warning > 0 ? <span className="pill pill-warn">{issueCount.warning}</span> : <span className="pill pill-ok"><Icon name="check" size={11} /></span>}
-        </button>
-      </div>
-      <div className="inspector-main">
-        {top === 'layout' && <SideRail label="Layout" items={layoutItems} value={layoutSide} onChange={(v) => (poster ? setPosterSide(v as PosterSide) : setBookSide(v as BookSide))} />}
-        {top === 'photo' && <SideRail label="Photo" items={photoItems} value={photoSide} onChange={setPhotoSide} />}
-        {top === 'elements' && <SideRail label="Elements" items={elementItems} value={elementItems.some((x) => x.id === elementsSide) ? elementsSide : 'text'} onChange={setElementsSide} />}
-        <div className="inspector-body">
-          {top === 'layout' && poster && posterSide === 'collage' && <PosterCollagePanel />}
-          {top === 'layout' && poster && posterSide === 'templates' && <div className="stack"><TitleFields /><div className="section-title">Templates</div><PosterTemplates /></div>}
-          {top === 'layout' && poster && posterSide === 'background' && <PosterBackgroundPanel />}
-          {top === 'layout' && posterSide === 'colour' && poster && <div className="stack"><div className="section-title">Whole poster</div><GradeControls /><p className="muted small">To grade just some photos, select them (Shift-click for several) and use Photo › Adjust.</p></div>}
-          {top === 'layout' && bookSide === 'colour' && !poster && <BookColourPanel />}
-          {top === 'layout' && poster && posterSide === 'sheet' && <div className="stack"><PosterSheetPanel /><PrintSettings /><VersionHistory /></div>}
-          {top === 'layout' && !poster && bookSide === 'page' && (onCover ? <CoverPanel /> : <SpreadPanel />)}
-          {top === 'layout' && !poster && bookSide === 'draft' && <DraftPanel />}
-          {top === 'layout' && !poster && bookSide === 'templates' && <div className="stack"><TitleFields /><div className="section-title">Book templates</div><BookTemplatesSection /></div>}
-          {top === 'layout' && !poster && bookSide === 'book' && <div className="stack"><PrintSettings /><BookStyleSettings /><VersionHistory /></div>}
-
-          {top === 'photo' && photosSelected && (photoSide === 'adjust' ? <MultiSelectionAdjust /> : (
-            <div className="panel-empty">
-              <Icon name="image" size={22} />
-              <p>{multiCount} photos selected. Adjust them together in Adjust, or click one photo to crop, cut or move it.</p>
-            </div>
+    <aside className={`inspector section-${section}`}>
+      <div className="section-head">
+        <div className="section-cards" role="tablist" aria-label="Sections">
+          {SECTIONS.map((x) => (
+            <button key={x.id} role="tab" aria-selected={section === x.id} title={x.title} className={`section-card section-${x.id} ${section === x.id ? 'on' : ''}`} onClick={() => { returnTo.current = null; setSection(x.id); }}>
+              <span className="section-icon"><Icon name={x.icon} size={16} /></span>
+              <span className="section-label">{x.label}</span>
+              {x.id === 'print' && issueCount.error > 0 && <span className="pill pill-error">{issueCount.error}</span>}
+              {x.id === 'print' && issueCount.error === 0 && issueCount.warning > 0 && <span className="pill pill-warn">{issueCount.warning}</span>}
+            </button>
           ))}
-          {top === 'photo' && !photosSelected && (photoSelected ? <ElementPanel sub={{ ...sub, image: photoSide }} setSub={setSub} railDriven /> : (
-            <div className="panel-empty">
-              <Icon name="image" size={22} />
-              <p>Click a photo on the {poster ? 'sheet' : 'page'} to crop, adjust or cut it out.</p>
-              <p className="muted small">Shift-click several photos to adjust them together. Colour for a whole {poster ? 'poster' : 'page or book'} is in Layout › Colour.</p>
-            </div>
-          ))}
-
-          {top === 'elements' && elementsSide === 'selected' && otherSelected && (multiCount > 1 ? <MultiPanel /> : <ElementPanel sub={sub} setSub={setSub} />)}
-          {top === 'elements' && elementsSide === 'looks' && <TextLooksPanel />}
-          {top === 'elements' && elementsSide === 'stickers' && <StickersPanel />}
-          {top === 'elements' && elementsSide !== 'selected' && elementsSide !== 'type' && elementsSide !== 'looks' && elementsSide !== 'stickers' && <AddPanel section={elementsSide} />}
-          {top === 'elements' && (elementsSide === 'type' || (elementsSide === 'selected' && !otherSelected)) && (
-            <div className="stack"><TextColorField /><TypeSection /></div>
-          )}
-
-          {top === 'preflight' && <PreflightPanel />}
         </div>
+        {section === 'layout' && <BinderTabs label="Layout" items={layoutTabs} value={layoutTab} onChange={(v) => (poster ? setPosterTab(v as PosterTab) : setBookTab(v as BookTab))} />}
+        {section === 'photo' && <BinderTabs label="Photo" items={photoTabs} value={photoTab} onChange={setPhotoTab} />}
+        {section === 'text' && <BinderTabs label="Text" items={textTabs} value={shownTextTab} onChange={setTextTab} />}
+        {section === 'elements' && <BinderTabs label="Elements" items={elementTabs} value={shownElementsTab} onChange={setElementsTab} />}
+        {section === 'print' && <BinderTabs label="Print" items={printTabs} value={printTab} onChange={setPrintTab} />}
+      </div>
+      <div className="inspector-body">
+        {section === 'layout' && poster && posterTab === 'collage' && <PosterCollagePanel />}
+        {section === 'layout' && poster && posterTab === 'templates' && <div className="stack"><TitleFields /><div className="section-title">Templates</div><PosterTemplates /></div>}
+        {section === 'layout' && poster && posterTab === 'background' && <PosterBackgroundPanel />}
+        {section === 'layout' && poster && posterTab === 'sheet' && <PosterSheetPanel />}
+        {section === 'layout' && !poster && bookTab === 'page' && (onCover ? <CoverPanel /> : <SpreadPanel />)}
+        {section === 'layout' && !poster && bookTab === 'draft' && <DraftPanel />}
+        {section === 'layout' && !poster && bookTab === 'templates' && <div className="stack"><TitleFields /><div className="section-title">Book templates</div><BookTemplatesSection /></div>}
+        {section === 'layout' && !poster && bookTab === 'style' && <BookStyleSettings />}
+
+        {section === 'photo' && photoTab === 'colour' && (poster
+          ? <div className="stack"><div className="section-title">Whole poster</div><GradeControls /><p className="muted small">To grade just some photos, select them (Shift-click for several) and use Adjust.</p></div>
+          : <BookColourPanel />)}
+        {section === 'photo' && photoTab !== 'colour' && photosSelected && (
+          photoTab === 'adjust' ? <MultiSelectionAdjust /> : photoTab === 'position' ? <MultiPanel /> : (
+            <div className="panel-empty">
+              <Icon name="image" size={22} />
+              <p>{multiCount} photos selected. Adjust them together in Adjust, line them up in Position, or click one photo to crop or cut it.</p>
+            </div>
+          )
+        )}
+        {section === 'photo' && photoTab !== 'colour' && !photosSelected && (photoSelected ? <ElementPanel photoTab={photoTab} /> : (
+          <div className="panel-empty">
+            <Icon name="image" size={22} />
+            <p>Click a photo on the {poster ? 'sheet' : 'page'} to crop, adjust or cut it out.</p>
+            <p className="muted small">Shift-click several photos to adjust them together. Colour for a whole {poster ? 'poster' : 'page or book'} is on the Colour tab.</p>
+          </div>
+        ))}
+
+        {section === 'text' && shownTextTab === 'add' && <AddPanel section="text" />}
+        {section === 'text' && shownTextTab === 'looks' && <TextLooksPanel />}
+        {section === 'text' && shownTextTab === 'type' && <div className="stack"><TextColorField /><TypeSection /></div>}
+        {section === 'text' && (shownTextTab === 'text' || shownTextTab === 'effects' || shownTextTab === 'position') && <ElementPanel textTab={shownTextTab} />}
+
+        {section === 'elements' && shownElementsTab === 'selected' && (multiCount > 1 ? <MultiPanel /> : <ElementPanel />)}
+        {section === 'elements' && shownElementsTab === 'stickers' && <StickersPanel />}
+        {section === 'elements' && shownElementsTab !== 'selected' && shownElementsTab !== 'stickers' && <AddPanel section={shownElementsTab} />}
+
+        {section === 'print' && printTab === 'preflight' && <PreflightPanel />}
+        {section === 'print' && printTab === 'setup' && <div className="stack"><PrintSettings /></div>}
+        {section === 'print' && printTab === 'versions' && <VersionHistory />}
       </div>
       <LayersDock />
     </aside>
@@ -218,7 +263,7 @@ function BookColourPanel() {
         <button role="radio" aria-checked={scope === 'book'} className={scope === 'book' ? 'on' : ''} onClick={() => setScope('book')}>Whole book{doc.grade ? ' ●' : ''}</button>
       </div>
       {scope === 'page' && surface ? <GradeControls key={surface.id} surfaceId={surface.id} /> : <GradeControls />}
-      <p className="muted small">A spread's grade goes on top of the whole book's. To grade just some photos, select them (Shift-click for several) and use Photo › Adjust.</p>
+      <p className="muted small">A spread's grade goes on top of the whole book's. To grade just some photos, select them (Shift-click for several) and use Adjust.</p>
     </div>
   );
 }
@@ -327,18 +372,8 @@ const fmt = (v: number) => String(Math.round(v * 100) / 100);
 
 // ---- element ---------------------------------------------------------------------------------
 
-/** Small tab row inside a panel. */
-export function SubTabs<T extends string>({ items, value, onChange }: { items: { id: T; label: string }[]; value: T; onChange: (v: T) => void }) {
-  return (
-    <div className="subtabs" role="tablist">
-      {items.map((x) => (
-        <button key={x.id} role="tab" aria-selected={value === x.id} className={value === x.id ? 'on' : ''} onClick={() => onChange(x.id)}>{x.label}</button>
-      ))}
-    </div>
-  );
-}
-
-function ElementPanel({ sub, setSub, railDriven }: { sub: Sub; setSub: (s: Sub) => void; railDriven?: boolean }) {
+/** The selected item's controls. Photos and text show one binder tab at a time; shapes and calendars fit on one sheet. */
+function ElementPanel({ photoTab = 'photo', textTab = 'text' }: { photoTab?: Exclude<PhotoTab, 'colour'>; textTab?: 'text' | 'effects' | 'position' }) {
   const doc = useEditor((s) => s.doc)!;
   const sel = useEditor((s) => s.selection)!;
   const el = useEditor(selectedElement)!;
@@ -349,6 +384,7 @@ function ElementPanel({ sub, setSub, railDriven }: { sub: Sub; setSub: (s: Sub) 
   const upd = (label: string, patch: Partial<ImageElement> | Partial<TextElement>) => run(label, (d) => updateElement(d, sel.spreadId, el.id, patch));
   /** Hand edits to a text box's typography make it custom (it stops following its style). */
   const custom = (label: string, patch: Partial<TextElement>) => upd(label, { ...patch, styleLinked: false });
+  const showPosition = el.type === 'image' ? photoTab === 'position' : el.type === 'text' ? textTab === 'position' : true;
 
   return (
     <div className="stack">
@@ -367,20 +403,10 @@ function ElementPanel({ sub, setSub, railDriven }: { sub: Sub; setSub: (s: Sub) 
         </div>
       </div>
 
-      {el.type === 'image' && !railDriven && (
-        <SubTabs
-          items={[{ id: 'photo', label: 'Photo' }, ...(el.assetId ? [{ id: 'adjust' as const, label: 'Adjust' }] : []), { id: 'cutout', label: 'Cut-out' }, { id: 'position', label: 'Position' }]}
-          value={!el.assetId && sub.image === 'adjust' ? 'photo' : sub.image} onChange={(v) => setSub({ ...sub, image: v })}
-        />
-      )}
-      {el.type === 'text' && <SubTabs items={[{ id: 'text', label: 'Text' }, { id: 'effects', label: 'Effects' }, { id: 'position', label: 'Position' }]} value={sub.text} onChange={(v) => setSub({ ...sub, text: v })} />}
-      {el.type === 'shape' && <SubTabs items={[{ id: 'shape', label: el.outline ? 'Map' : 'Shape' }, { id: 'position', label: 'Position' }]} value={sub.shape} onChange={(v) => setSub({ ...sub, shape: v })} />}
-      {el.type === 'calendar' && <SubTabs items={[{ id: 'calendar', label: 'Calendar' }, { id: 'position', label: 'Position' }]} value={sub.calendar} onChange={(v) => setSub({ ...sub, calendar: v })} />}
-
-      {el.type === 'image' && sub.image === 'adjust' && el.assetId && assets.get(el.assetId) && (
+      {el.type === 'image' && photoTab === 'adjust' && el.assetId && assets.get(el.assetId) && (
         <PhotoAdjustControls el={el} spreadId={sel.spreadId} analysis={assets.get(el.assetId)!.analysis} />
       )}
-      {el.type === 'image' && sub.image === 'cutout' && (
+      {el.type === 'image' && photoTab === 'cutout' && (
         <>
           <div className="section-title">Cut by hand</div>
           <div className="btn-grid">
@@ -406,7 +432,7 @@ function ElementPanel({ sub, setSub, railDriven }: { sub: Sub; setSub: (s: Sub) 
           {el.mask && <p className="muted small">Borders don’t apply to cut-out photos.</p>}
         </>
       )}
-      {el.type === 'image' && (sub.image === 'photo' || (sub.image === 'adjust' && !el.assetId)) && (() => {
+      {el.type === 'image' && (photoTab === 'photo' || (photoTab === 'adjust' && !el.assetId)) && (() => {
         const asset = el.assetId ? assets.get(el.assetId) : undefined;
         const dpi = asset ? Math.round(effectiveDpi(el, asset)) : 0;
         const dpiClass = dpi >= doc.settings.minDpiWarning ? 'ok' : dpi >= doc.settings.minDpiError ? 'warn' : 'error';
@@ -486,11 +512,11 @@ function ElementPanel({ sub, setSub, railDriven }: { sub: Sub; setSub: (s: Sub) 
         );
       })()}
 
-      {el.type === 'text' && sub.text !== 'position' && <TextControls el={el} spreadId={sel.spreadId} part={sub.text} />}
-      {el.type === 'shape' && sub.shape === 'shape' && <ShapeControls el={el} spreadId={sel.spreadId} />}
-      {el.type === 'calendar' && sub.calendar === 'calendar' && <CalendarControls el={el} spreadId={sel.spreadId} />}
+      {el.type === 'text' && textTab !== 'position' && <TextControls el={el} spreadId={sel.spreadId} part={textTab} />}
+      {el.type === 'shape' && <ShapeControls el={el} spreadId={sel.spreadId} />}
+      {el.type === 'calendar' && <CalendarControls el={el} spreadId={sel.spreadId} />}
 
-      {isPositionTab(el.type, sub) && (
+      {showPosition && (
         <>
       <div className="section-title">Align to page</div>
       <AlignTools spreadId={sel.spreadId} ids={[el.id]} />
@@ -520,8 +546,6 @@ function ElementPanel({ sub, setSub, railDriven }: { sub: Sub; setSub: (s: Sub) 
     </div>
   );
 }
-
-const isPositionTab = (type: keyof Sub, sub: Sub) => sub[type] === 'position';
 
 /** Rotation: a dial-like slider, quarter turns, straighten, and the exact angle. */
 function RotationField({ spreadId, el }: { spreadId: string; el: { id: string; rotationDeg: number; locked: boolean } }) {
@@ -606,7 +630,7 @@ function TextControls({ el, spreadId, part }: { el: TextElement; spreadId: strin
         </select>
       </div>
       {el.styleLinked !== false ? (
-        <p className="muted small style-status">Follows the {roleLabel(el.role)} style — change it everywhere in Elements › Type.</p>
+        <p className="muted small style-status">Follows the {roleLabel(el.role)} style — change it everywhere in Text › Type.</p>
       ) : (
         <div className="style-status custom">
           <span className="small">Custom look</span>
@@ -790,7 +814,7 @@ function SpreadPanel() {
         </button>
       </div>
 
-      <p className="muted small">Text, shapes, calendars, maps and ready-made pages (contents, quotes…) are in the <strong>Elements</strong> tab.</p>
+      <p className="muted small">Add words in the <strong>Text</strong> section; shapes, calendars, maps and ready-made pages (contents, quotes…) are in <strong>Elements</strong>.</p>
 
       <label className="field">
         <span>Chapter</span>

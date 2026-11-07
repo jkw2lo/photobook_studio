@@ -4,7 +4,7 @@ import { PageAddonsSection } from './BookTemplates';
 import { ElementsPalette } from './DesignPanel';
 import { TextChoices } from './TypePanel';
 
-// Elements › Text, Shapes, Calendar, Map, Pages: everything you can put on a page or poster, in one place and always one click away
+// Text › Add and Elements › Shapes, Calendar, Map, Pages: everything you can put on a page or poster, always one click away
 // — text, shapes / banners / lines / icons, calendars, map outlines and (books) whole page designs.
 // New items land in the middle of the page you're on and are selected, ready to edit.
 

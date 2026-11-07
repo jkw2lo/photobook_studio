@@ -8,7 +8,7 @@ import { addPoint } from './AddPanel';
 import { Icon } from './Icon';
 import { ElementView } from './SpreadView';
 
-// Elements › Looks: finished title treatments, each previewed in its own letters. With a text box
+// Text › Looks: finished title treatments, each previewed in its own letters. With a text box
 // selected a click restyles it; otherwise it adds a new title in that look. Looks saved from your
 // own text boxes sit at the top, so every page can use the same treatment.
 
