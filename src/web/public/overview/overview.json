@@ -8,9 +8,9 @@
 
   "problem": "Photobook sites want every photo uploaded, then placed by hand.",
   "stats": [
-    { "value": "7", "label": "book templates that restyle the whole book" },
-    { "value": "11", "label": "Lulu and Blurb sizes, covers worked out" },
-    { "value": "0", "label": "photos uploaded: it all stays on your device" }
+    { "value": "16", "label": "templates: 7 for books, 9 for posters" },
+    { "value": "48", "label": "stickers in six styles, from retro to neon" },
+    { "value": "42", "label": "lettering looks, from art deco to Y2K" }
   ],
 
   "features": [
