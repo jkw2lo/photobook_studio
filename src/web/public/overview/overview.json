@@ -1,8 +1,8 @@
 {
   "version": 3,
   "name": "Photobook Studio",
-  "tagline": "A whole photobook, drafted for you",
-  "pitch": "Point it at a folder of photos and it drafts the whole book, then exports PDFs a printer will take as they are.",
+  "tagline": "A full-service editor for your photos",
+  "pitch": "Make scrapbooks, photobooks, magazine-style pages and posters, from an automatic first draft to a print-ready PDF.",
   "accent": "#e7a65f",
   "status": "In progress",
 
