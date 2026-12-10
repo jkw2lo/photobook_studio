@@ -6,11 +6,11 @@
   "accent": "#e7a65f",
   "status": "In progress",
 
-  "problem": "Photobook sites want every photo uploaded, then placed by hand.",
+  "problem": "To turn a folder of photos into a photobook without the busywork.",
   "stats": [
-    { "value": "16", "label": "templates: 7 for books, 9 for posters" },
-    { "value": "48", "label": "stickers in six styles, from retro to neon" },
-    { "value": "42", "label": "lettering looks, from art deco to Y2K" }
+    { "value": "500", "label": "photos sorted into a first draft at once" },
+    { "value": "11", "label": "print problems caught before you order" },
+    { "value": "4", "label": "ways out: book, poster, image or flipbook" }
   ],
 
   "features": [
