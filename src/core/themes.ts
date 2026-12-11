@@ -44,7 +44,7 @@ export const BOOK_THEMES: BookTheme[] = [
   { id: 'tabloid', name: 'Tabloid', background: '#ffe100', textColor: '#0a0a0a', accent: '#ff3d2e', accents: ['#0a0a0b', '#ffffff'], typePack: 'tabloid' },
   { id: 'riviera', name: 'Riviera', background: '#fff3df', textColor: '#3a1230', accent: '#f2542d', accents: ['#0e6ba8', '#f4a6b7'], typePack: 'riviera' },
   { id: 'cinema', name: 'Cinema', background: '#0b0b0c', textColor: '#f3f0e8', accent: '#f6c945', accents: ['#1c1c20', '#b3372a'], typePack: 'cinema' },
-  { id: 'tokyo', name: 'Tokyo', background: '#f8f8f4', textColor: '#16161a', accent: '#e60033', accents: ['#1d50a2', '#e4e4dc'], typePack: 'tokyo' },
+  { id: 'tokyo', name: 'Washi', background: '#f3f0e8', textColor: '#1c1b19', accent: '#c53d2c', accents: ['#24375a', '#e4ded0'], typePack: 'tokyo' },
   { id: 'xxl', name: 'Volt', background: '#101011', textColor: '#f6f6f1', accent: '#d7ff3e', accents: ['#f6f6f2', '#5b5bff'], typePack: 'xxl' },
   { id: 'modular', name: 'Bauhaus', background: '#f3ead9', textColor: '#1a1a1a', accent: '#e2402a', accents: ['#1f4ea1', '#f3b61f'], typePack: 'modular' },
   { id: 'catalogue', name: 'Museum', background: '#f6f4ee', textColor: '#232220', accent: '#c8442b', accents: ['#e3dfd3', '#8f8a7d'], typePack: 'catalogue' },

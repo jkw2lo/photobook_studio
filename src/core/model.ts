@@ -286,7 +286,7 @@ export interface TextElement extends ElementBase {
   /** Colour by its part in the theme, in place of its style's (so it follows theme changes). */
   tone?: TextTone;
   /** Filled in automatically: the table of contents' chapter titles or their page numbers; this page's number; the book's title. */
-  auto?: 'toc' | 'toc-pages' | 'folio' | 'running';
+  auto?: 'toc' | 'toc-pages' | 'folio' | 'running' | 'initials';
   /** 0–1, the whole box (text, background, outline, shadow). Missing = 1. */
   opacity?: number;
   /** Follows its role's style; false once its font or size is edited by hand. */

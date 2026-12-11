@@ -209,6 +209,8 @@ export function layoutPage(
       const shaded = r.slot.shade && (text.placeholders || text.slots?.headline);
       elements.push({
         ...el, ...(r.slot.inkMm && !isCutout(asset) ? { borderMm: r.slot.inkMm, borderColor: doc.style.textColor } : {}),
+        ...(r.slot.mask ? { mask: { kind: 'shape' as const, shape: r.slot.mask }, borderMm: 0 } : {}),
+        ...(r.slot.look === 'bw' ? { designed: true, adjust: { ...NO_GRADE, preset: 'custom', mono: 'bw' as const, contrast: 45, brightness: -6, fade: 4 } } : {}),
         ...(shaded ? { designed: true, adjust: { ...NO_GRADE, preset: 'custom', wash: { gradient: { from: '#000000', to: '#000000', angleDeg: r.slot.shade === 'top' ? 180 : 0 }, blend: 'normal' as const, opacity: 0.55, clear: true } } } : {}),
       });
     } else if (r.slot.kind === 'panel') {
@@ -220,6 +222,11 @@ export function layoutPage(
       });
     } else {
       const role = r.slot.role ?? 'body';
+      if (r.slot.fixed || r.slot.auto) {
+        const sizePt = Math.round(roleSizePt(doc, role) * (r.slot.size ?? 1) * 2) / 2;
+        elements.push({ ...makeTextElement(doc, role, r.slot.fixed ?? '·', r.rect, { align: r.slot.align, rotationDeg: r.rotationDeg, tone: r.slot.tone, sizePt }), lineHeight: 1, ...(r.slot.auto ? { auto: r.slot.auto } : {}) });
+        continue;
+      }
       const typed = r.slot.key ? text.slots?.[r.slot.key] : undefined;
       const own = r.slot.key && r.slot.key !== 'caption' ? undefined : role === 'caption' ? text.caption : role === 'title' ? text.title : role === 'heading' ? text.heading : role === 'body' ? text.body : role === 'label' ? text.label : text.subtitle;
       const prompts = text.placeholders && r.slot.prompt ? [r.slot.prompt].flat() : [];

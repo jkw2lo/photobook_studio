@@ -272,10 +272,10 @@ TYPE_PACKS.push(
     },
   },
   {
-    id: 'tokyo', name: 'Tokyo', description: 'Wide, odd Syne over tiny neat captions.',
+    id: 'tokyo', name: 'Washi', description: 'Fine, quiet Cormorant and small wide-spaced sans, with room around everything.',
     roles: {
-      title: s('Syne', 800, 44, { lineHeight: 0.96, letterSpacingEm: -0.02 }), subtitle: s('Inter', 600, 8, { letterSpacingEm: 0.04 }), heading: s('Syne', 800, 20, { lineHeight: 1.02 }),
-      body: s('Inter', 400, 8, { lineHeight: 1.5 }), caption: s('Inter', 400, 6.5, { lineHeight: 1.45 }), quote: s('Syne', 700, 22, { lineHeight: 1.12 }), label: s('Inter', 700, 6.5, { letterSpacingEm: 0.06 }),
+      title: s('Cormorant Garamond', 400, 40, { lineHeight: 1.04, letterSpacingEm: 0.04 }), subtitle: s('Inter', 400, 7, { uppercase: true, letterSpacingEm: 0.32 }), heading: s('Cormorant Garamond', 400, 22, { lineHeight: 1.1, letterSpacingEm: 0.03 }),
+      body: s('Source Serif 4', 300, 8.5, { lineHeight: 1.85 }), caption: s('Inter', 300, 6.5, { lineHeight: 1.6, letterSpacingEm: 0.1 }), quote: s('Cormorant Garamond', 400, 24, { lineHeight: 1.2 }), label: s('Inter', 500, 6, { uppercase: true, letterSpacingEm: 0.32 }),
     },
   },
   {

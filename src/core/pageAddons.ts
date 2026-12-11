@@ -176,6 +176,9 @@ export function contentsEntries(doc: BookDocument): { title: string; page: numbe
 const NO_CHAPTERS = 'Chapters appear here — the draft makes one per day, or add them in the spread panel.';
 
 /** Fill in every contents page from the chapters (returns the same document when nothing changed). */
+/** A seal's letters: the first of the title's first two words. */
+export const initials = (title: string) => (title.trim().split(/\s+/).slice(0, 2).map((w) => [...w][0] ?? '').join('').toUpperCase() || '·');
+
 export function refreshContents(doc: BookDocument): BookDocument {
   const hasToc = doc.spreads.some((s) => s.elements.some((e) => e.type === 'text' && e.auto));
   if (!hasToc) return doc;
@@ -187,7 +190,7 @@ export function refreshContents(doc: BookDocument): BookDocument {
     let touched = false;
     const elements = s.elements.map((e) => {
       if (e.type !== 'text' || !e.auto) return e;
-      const want = e.auto === 'toc' ? titles : e.auto === 'toc-pages' ? pages : e.auto === 'running' ? doc.title : String(pageNumberOf(si, pageOfElement(e, doc), doc.spreads.length) ?? '');
+      const want = e.auto === 'toc' ? titles : e.auto === 'toc-pages' ? pages : e.auto === 'running' ? doc.title : e.auto === 'initials' ? initials(doc.title) : String(pageNumberOf(si, pageOfElement(e, doc), doc.spreads.length) ?? '');
       if (e.text === want) return e;
       touched = true;
       return { ...e, text: want };

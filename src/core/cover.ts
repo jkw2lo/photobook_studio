@@ -10,6 +10,7 @@ import { fitInside } from './templates';
 import { coverDims, coverGeometry } from './surface';
 import { areaFilledBy, coverAreas, coverFrame, type CoverFrame } from './areas';
 import { bookInks, newArt } from './art';
+import { initials } from './pageAddons';
 import { accentColor, fitText, mixColor, readableOn, styleFields } from './typography';
 import { MM_PER_PT } from './units';
 
@@ -326,13 +327,19 @@ function coffeeCover(doc: BookDocument, templateId: string, photos: CoverPhotos)
     case 'ct-cinema':
       return [wrapPhoto(0.2, 0.44), ...p.words([0.08, 0.7, 0.84, 0.22], { color: p.ink === coverGround(doc, templateId).background ? p.paper : p.ink, most: 2.2 })];
     case 'ct-tokyo': {
-      const letters = [...title.toUpperCase()].length;
-      const stack = letters <= 12 && !title.includes(' ');
-      const pt = Math.min(2.2 * textSizeFor('title', doc), (H * 0.78) / letters / (MM_PER_PT * 1.02));
-      const sun = p.shape([0.04, 0.12, stack ? 0.7 : 0.92, 0.7], p.accent, { shape: 'circle', fit: 1 });
-      return stack
-        ? [sun, { ...makeTextElement(doc, 'title', title.toUpperCase(), { x: X + 0.76 * W, y: 0.11 * H, w: 0.18 * W, h: 0.78 * H }, { sizePt: pt }), vertical: true, lineHeight: 1.02, styleLinked: false }, ...(doc.subtitle ? [makeTextElement(doc, 'subtitle', doc.subtitle, { x: X + 0.08 * W, y: 0.88 * H, w: 0.6 * W, h: 0.05 * H }, { align: 'left' })] : [])]
-        : [sun, ...p.words([0.08, 0.72, 0.84, 0.22], { align: 'left', most: 2, foot: true })];
+      // Washi with an indigo spine band, a small photo set high, the title down the right, and a seal.
+      const len = 0.7 * H;
+      const fit = fitTitle(doc, title, { w: len, h: 0.16 * W }, 1.5 * textSizeFor('title', doc));
+      const t = makeTextElement(doc, 'title', title, { x: X + 0.84 * W - len / 2 - fit.heightMm / 2 + fit.heightMm / 2, y: 0.08 * H + len / 2 - fit.heightMm / 2, w: len, h: fit.heightMm }, { rotationDeg: 90, align: 'left' });
+      const sealW = 0.1 * W;
+      return [
+        makeShapeElement({ x: W - 0.06 * W, y: -wrap, w: spine.mm + 0.12 * W, h: H + 2 * wrap }, accentColor(st, 2)),
+        photo(0, [0.12, 0.12, 0.5, 0.42], {}, { fit: 'photo', anchor: [0, 0] }),
+        { ...t, xMm: X + 0.84 * W - len / 2, fontSizePt: fit.pt, styleLinked: false },
+        p.shape([0.79, 0.84, 0.1, 0.1 * p.ratio], p.accent, { shape: 'rounded' }),
+        { ...makeTextElement(doc, 'label', initials(title), { x: X + 0.79 * W, y: 0.84 * H + sealW * 0.28, w: sealW, h: sealW * 0.5 }, { tone: 'onAccent', sizePt: textSizeFor('label', doc) * 1.6 }), lineHeight: 1 },
+        ...(doc.subtitle ? [makeTextElement(doc, 'subtitle', doc.subtitle, { x: X + 0.12 * W, y: 0.6 * H, w: 0.5 * W, h: 0.05 * H }, { align: 'left' })] : []),
+      ];
     }
     case 'ct-xxl':
       return [{ ...wrapPhoto(0, 1), ...({ designed: true, adjust: { ...NO_GRADE, preset: 'custom', wash: { gradient: { from: '#000000', to: '#000000', angleDeg: 0 }, blend: 'normal', opacity: 0.5, clear: true } } } as Partial<ImageElement>) } as Element, ...p.words([0.06, 0.3, 0.88, 0.65], { align: 'left', color: '#ffffff', most: 6, foot: true })];

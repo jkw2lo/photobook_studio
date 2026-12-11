@@ -50,6 +50,14 @@ export interface SlotDef {
   /** Photos: darkened at one end for white words over them; bordered in ink this thick. */
   shade?: 'top' | 'bottom';
   inkMm?: number;
+  /** Words turned on their side, reading down (90) or up (-90). The box is where they end up, so they fill a column. */
+  turn?: 90 | -90;
+  /** Words that are always these (a number on a photo, say), or filled in from the book. */
+  fixed?: string;
+  auto?: 'running' | 'initials';
+  /** Photos: cut to a shape; or shown in black and white, hard. */
+  mask?: string;
+  look?: 'bw';
 }
 
 export interface LayoutTemplate {
@@ -241,6 +249,23 @@ const awning = (h: number): SlotDef[] => Array.from({ length: 5 }, (_, i) => pan
 const numbers = Array.from({ length: 20 }, (_, i) => String(i + 1).padStart(2, '0'));
 const figures = Array.from({ length: 40 }, (_, i) => `Fig. ${i + 1}`);
 
+/** A vermilion seal with the book's initials. */
+const seal = (x: number, y: number, size: number): SlotDef[] => [
+  panel('accent', x, y, size, size, { fit: 1, shape: 'rounded' }),
+  txt('label', x, y + size * 0.3, size, size * 0.5, { auto: 'initials', tone: 'onAccent', flush: true, size: 1.3, fit: 2 }),
+];
+/** Words turned on their side, in a column. */
+const side = (key: string, x: number, y: number, w: number, h: number, prompt: string | string[], extra: Partial<SlotDef> = {}): SlotDef => tx(key, 'caption', x, y, w, h, prompt, { turn: 90, ...extra });
+
+// Shared quiet pages: what any book needs between its loud ones, in its own type and colours.
+const PACING: LayoutTemplate[] = [
+  { id: 'ed-breath', name: 'One photo and air', scope: 'page', imageCount: 1, slots: [ph(0.18, 0.16, 0.64, 0.56, undefined, { fit: 'photo', anchor: [0.5, 1] }), note(0.18, 0.76, 0.64, 0.1)] },
+  { id: 'ed-row', name: 'Row of four', scope: 'page', imageCount: 4, slots: [...[0, 1, 2, 3].map((i) => ph(i * 0.2575, 0.42, 0.2275, 0.3)), note(0, 0.76, 0.6, 0.12)] },
+  { id: 'ed-detail', name: 'Two details', scope: 'page', imageCount: 2, slots: [ph(0, 0.22, 0.485, 0.485), ph(0.515, 0.22, 0.485, 0.485), note(0, 0.74, 0.6, 0.12)] },
+  { id: 'ed-essay', name: 'Essay', scope: 'page', imageCount: 1, slots: [kicker(0, 0, 0.6), headline(0, 0.06, 1, 0.22, 1.3), tx('intro', 'body', 0, 0.32, 0.485, 0.36, 'Start with where you were, and why. What did it smell like, sound like? Who was there, and who would have loved it? Write it the way you would tell it at dinner.'), tx('more', 'body', 0.515, 0.32, 0.485, 0.36, 'Then the part you will want to remember in twenty years: the wrong turn, the long lunch, the thing someone said that everyone still repeats.'), ph(0, 0.72, 1, 0.28, ['outer', 'inner', 'bottom'])] },
+  { id: 'ed-corner', name: 'Small, high corner', scope: 'page', imageCount: 1, mirrorOnLeft: true, slots: [ph(0.5, 0, 0.5, 0.42, undefined, { fit: 'photo', anchor: [1, 0] }), note(0.5, 0.45, 0.5, 0.1)] },
+];
+
 const EDITIONS: LayoutTemplate[] = [
   // ---- Swiss: a hard grid hung from thick rules, with numerals as big as the photos
   { id: 'sw-number', name: 'Swiss numeral', scope: 'page', imageCount: 1, slots: [tx('number', 'title', 0, 0.03, 1, 0.5, numbers, { size: 6, tone: 'accent' }), rule(0.55), tx('headline', 'heading', 0, 0.585, 0.47, 0.2, HEADLINES, { size: 1.1 }), note(0, 0.86, 0.42, 0.12), ph(0.5, 0.585, 0.5, 0.415)] },
@@ -261,11 +286,25 @@ const EDITIONS: LayoutTemplate[] = [
   { id: 'cn-still', name: 'Widescreen still', scope: 'page', imageCount: 1, slots: [tx('take', 'label', 0, 0, 0.5, 0.05, numbers.map((n) => `Scene ${n}`), { tone: 'muted' }), ph(0, 0.2, 1, 0.56, ['outer', 'inner']), txt('caption', 0.1, 0.81, 0.8, 0.1, { flush: true, prompt: ['— Where are we going?', '— You’ll see when we get there.', '— One more, before the light goes.', '— Nobody move.'], tone: 'accent', italic: true, size: 1 })] },
   { id: 'cn-card', name: 'Title card', scope: 'page', imageCount: 1, slots: [headline(0, 0.2, 1, 0.34, 2, { align: 'center' }), panel('accent', 0.44, 0.58, 0.12, 0.005), tx('intro', 'label', 0.1, 0.62, 0.8, 0.06, 'Place, month, year', { align: 'center' }), ph(0, 0.76, 1, 0.24, ['outer', 'inner', 'bottom'])] },
   { id: 'cn-board', name: 'Storyboard', scope: 'page', imageCount: 3, slots: [0, 1, 2].flatMap((i) => [ph(0, i * 0.345, 0.62, 0.31), tx(`take${i + 1}`, 'label', 0.67, i * 0.345, 0.33, 0.05, `Shot ${i + 1}`, { tone: 'accent' }), tx(`shot${i + 1}`, 'body', 0.67, i * 0.345 + 0.06, 0.33, 0.22, ['Wide. We arrive.', 'Close. Nobody’s ready.', 'Cut to the sea.'][i])]) },
-  // ---- Tokyo: headlines standing on end, a red sun, and everything tightly packed
-  { id: 'tk-tower', name: 'Standing headline', scope: 'page', imageCount: 1, mirrorOnLeft: true, slots: [ph(0, 0, 0.8, 0.84, ['top', 'inner']), headline(0.84, 0, 0.16, 0.84, 0.8, { vertical: true, prompt: ['HELLO\nAGAIN', 'GOOD\nMORNING', 'LAST\nTRAIN', 'NIGHT\nWALK'] }), tx('number', 'label', 0, 0.89, 0.12, 0.05, numbers, { tone: 'accent', size: 1.6 }), note(0.14, 0.89, 0.6, 0.1)] },
-  { id: 'tk-dense', name: 'Packed page', scope: 'page', imageCount: 5, mirrorOnLeft: true, slots: [ph(0, 0, 0.64, 0.5), ph(0.66, 0, 0.34, 0.24), ph(0.66, 0.26, 0.34, 0.24), ph(0, 0.52, 0.34, 0.38), ph(0.36, 0.52, 0.64, 0.38), panel('accent', 0.6, 0.46, 0.1, 0.1, { shape: 'circle', fit: 1 }), note(0, 0.925, 0.8, 0.075, { prompt: '1 First, the big one. 2 Then something small. 3 And the thing everyone missed.' })] },
-  { id: 'tk-sun', name: 'Rising sun', scope: 'page', imageCount: 1, slots: [panel('accent', 0.02, 0, 0.96, 0.88, { shape: 'circle', fit: 1 }), ph(0.16, 0.3, 0.68, 0.5), headline(0, 0.9, 1, 0.1, 0.6, { align: 'center' })] },
-  { id: 'tk-strip', name: 'Photo over three notes', scope: 'page', imageCount: 2, slots: [ph(0, 0, 1, 0.68, ['top', 'outer', 'inner']), ph(0, 0.71, 0.32, 0.29), rule(0.71, 0.004, 0.36, 0.64), tx('headline', 'heading', 0.36, 0.735, 0.3, 0.2, HEADLINES, { size: 0.9 }), tx('intro', 'caption', 0.7, 0.735, 0.3, 0.26, INTRO)] },
+  // ---- Tokyo: space as a material (ma). Small photos placed off centre, captions turned on their side and read
+  // top to bottom, a vermilion seal, indigo mounts like a hanging scroll, manuscript-paper grids, picture-scroll
+  // sequences, curtains of photos, and hard black-and-white like a Shinjuku street book.
+  { id: 'jp-ma', name: 'Ma', scope: 'page', imageCount: 1, mirrorOnLeft: true, slots: [ph(0.3, 0.42, 0.48, 0.42, undefined, { fit: 'photo', anchor: [0, 1] }), side('caption', 0.86, 0.42, 0.06, 0.42, CAPTION), ...seal(0.86, 0.88, 0.07)] },
+  { id: 'jp-scroll', name: 'Hanging scroll', scope: 'page', imageCount: 1, slots: [panel('accent2', 0.3, 0.02, 0.4, 0.035), ph(0.34, 0.055, 0.32, 0.82), panel('accent2', 0.3, 0.875, 0.4, 0.035), side('caption', 0.76, 0.1, 0.05, 0.6, CAPTION)] },
+  { id: 'jp-genko', name: 'Manuscript paper', scope: 'page', imageCount: 1, mirrorOnLeft: true, slots: [ph(0, 0, 0.44, 1, ['top', 'bottom', 'inner']), ...Array.from({ length: 9 }, (_, i) => panel('soft', 0.52 + i * 0.0597, 0.08, 0.0018, 0.84)), panel('soft', 0.52, 0.08, 0.48, 0.0018), panel('soft', 0.52, 0.92, 0.48, 0.0018), side('intro', 0.53, 0.1, 0.46, 0.8, ['We arrived as the shops were opening, and walked until the lanterns came on. Nobody was in a hurry, so neither were we.'], { role: 'body' }), ...seal(0.53, 0.94, 0.05)] },
+  { id: 'jp-emaki', name: 'Picture scroll', scope: 'page', imageCount: 4, slots: [panel('accent', 0, 0.355, 1, 0.003), ...[0, 1, 2, 3].map((i) => ph(i * 0.2575, 0.38, 0.2275, 0.3)), ...[0, 1, 2, 3].map((i) => txt('label', i * 0.2575, 0.7, 0.2275, 0.04, { fixed: String(i + 1), align: 'left', flush: true, tone: 'accent' })), note(0, 0.8, 0.5, 0.1)] },
+  { id: 'jp-index', name: 'Numbered entries', scope: 'page', imageCount: 6, slots: [kicker(0, 0, 0.6), rule(0.045, 0.002), ...Array.from({ length: 6 }, (_, i) => {
+    const [x, y] = [(i % 2) * 0.515, 0.075 + Math.floor(i / 2) * 0.31];
+    return [ph(x, y, 0.485, 0.27), panel('accent', x + 0.01, y + 0.012, 0.055, 0.055, { shape: 'circle', fit: 1 }), txt('label', x + 0.01, y + 0.022, 0.055, 0.04, { fixed: String(i + 1), tone: 'white', flush: true, fit: 1 })];
+  }).flat()] },
+  { id: 'jp-mon', name: 'Crest', scope: 'page', imageCount: 1, mirrorOnLeft: true, slots: [panel('outline', 0.08, 0.14, 0.66, 0.66, { shape: 'circle', fit: 1 }), ph(0.12, 0.18, 0.58, 0.58, undefined, { fit: 1, mask: 'circle' }), side('headline', 0.84, 0.14, 0.1, 0.66, HEADLINES, { role: 'heading', size: 1.1 })] },
+  { id: 'jp-street', name: 'Street, black and white', scope: 'page', imageCount: 1, slots: [cover({ look: 'bw' })] },
+  { id: 'jp-horizon', name: 'Long scroll', scope: 'spread', imageCount: 2, slots: [ph(0, 0.36, 1, 0.24, ['left', 'right']), ph(0.06, 0.66, 0.2, 0.24, undefined, { page: 'right', fit: 'photo', anchor: [0, 0] }), side('caption', 0.88, 0.04, 0.06, 0.28, CAPTION, { page: 'left' })] },
+  { id: 'jp-street-two', name: 'Two, black and white', scope: 'page', imageCount: 2, mirrorOnLeft: true, slots: [ph(0, 0, 1, 0.56, ['top', 'outer', 'inner'], { look: 'bw' }), ph(0.38, 0.62, 0.62, 0.38, ['outer', 'bottom'], { look: 'bw' }), side('caption', 0, 0.62, 0.05, 0.34, CAPTION)] },
+  { id: 'jp-asym', name: 'Off balance', scope: 'page', imageCount: 2, mirrorOnLeft: true, slots: [ph(0, 0.08, 0.6, 0.48), rule(0.62, 0.002, 0.64, 0.36), ph(0.7, 0.66, 0.3, 0.24, undefined, { fit: 'photo', anchor: [1, 0] }), side('caption', 0.62, 0.08, 0.05, 0.48, CAPTION)] },
+  { id: 'jp-obi', name: 'Indigo band', scope: 'page', imageCount: 1, mirrorOnLeft: true, slots: [panel('accent2', 0.82, 0, 0.18, 1, { to: ['top', 'outer', 'bottom'] }), side('headline', 0.85, 0.06, 0.12, 0.76, HEADLINES, { tone: 'onAccent2', size: 1.6 }), ...seal(0.86, 0.86, 0.1), ph(0, 0.14, 0.74, 0.7)] },
+  { id: 'jp-noren', name: 'Curtain', scope: 'page', imageCount: 3, slots: [rule(0.05, 0.005), ph(0, 0.065, 0.32, 0.6), ph(0.34, 0.065, 0.32, 0.72), ph(0.68, 0.065, 0.32, 0.52), side('caption', 0.69, 0.62, 0.05, 0.3, CAPTION)] },
+  { id: 'jp-pair-ma', name: 'Far apart', scope: 'page', imageCount: 2, slots: [ph(0, 0.04, 0.36, 0.32, undefined, { fit: 'photo', anchor: [0, 0] }), ph(0.62, 0.58, 0.38, 0.34, undefined, { fit: 'photo', anchor: [1, 1] }), side('caption', 0.4, 0.04, 0.05, 0.32, CAPTION)] },
   // ---- XXL: photos to every edge, and type that nearly fills them
   { id: 'xl-foot', name: 'Giant type, at the foot', scope: 'page', imageCount: 1, slots: [cover({ shade: 'bottom' }), headline(0, 0.4, 1, 0.6, 4, { tone: 'white', foot: true })] },
   { id: 'xl-head', name: 'Giant type, at the top', scope: 'page', imageCount: 1, slots: [cover({ shade: 'top' }), headline(0, 0, 1, 0.6, 4, { tone: 'white' })] },
@@ -287,7 +326,7 @@ const EDITIONS: LayoutTemplate[] = [
   { id: 'ti-tabloid', name: 'Tabloid title', scope: 'page', imageCount: 1, special: 'title', slots: [panel('ink', 0, 0, 1, 0.075, { to: ['top', 'outer', 'inner'] }), txt('subtitle', 0, 0.018, 1, 0.05, { align: 'left', tone: 'paper' }), txt('title', 0, 0.11, 1, 0.42, { align: 'left', size: 3.4, foot: true }), ph(0, 0.56, 1, 0.44, undefined, { inkMm: 1.8 })] },
   { id: 'ti-riviera', name: 'Riviera title', scope: 'page', imageCount: 1, special: 'title', slots: [...awning(0.2), txt('title', 0, 0.25, 1, 0.2, { size: 2 }), txt('subtitle', 0, 0.47, 1, 0.05), ph(0.14, 0.56, 0.72, 0.44)] },
   { id: 'ti-cinema', name: 'Opening title', scope: 'page', imageCount: 1, special: 'title', slots: [txt('title', 0, 0.16, 1, 0.3, { size: 2.2, foot: true }), panel('accent', 0.44, 0.5, 0.12, 0.005), txt('subtitle', 0, 0.54, 1, 0.05, { tone: 'accent' }), ph(0, 0.7, 1, 0.3, ['outer', 'inner', 'bottom'])] },
-  { id: 'ti-tokyo', name: 'Sunrise title', scope: 'page', imageCount: 1, special: 'title', slots: [panel('accent', 0.1, 0.04, 0.8, 0.66, { shape: 'circle', fit: 1 }), ph(0.3, 0.2, 0.4, 0.36), txt('title', 0, 0.76, 1, 0.16, { align: 'left', size: 1.8 }), txt('subtitle', 0, 0.94, 1, 0.05, { align: 'left' })] },
+  { id: 'ti-tokyo', name: 'Seal title', scope: 'page', imageCount: 1, special: 'title', slots: [txt('title', 0.72, 0.06, 0.22, 0.78, { turn: 90, size: 1.6, align: 'left' }), ...seal(0.76, 0.88, 0.09), ph(0, 0.5, 0.5, 0.38, undefined, { fit: 'photo', anchor: [0, 1] }), txt('subtitle', 0, 0.91, 0.5, 0.04, { align: 'left' })] },
   { id: 'ti-xxl', name: 'Giant title', scope: 'page', imageCount: 1, special: 'title', slots: [flood('accent'), txt('title', 0, 0, 1, 0.48, { align: 'left', size: 4.5, tone: 'onAccent' }), ph(0, 0.5, 1, 0.5, ['inner', 'outer', 'bottom'])] },
   { id: 'ti-modular', name: 'Modular title', scope: 'page', imageCount: 1, special: 'title', slots: [panel('ink', 0, 0, 1, 0.5, { box: 'bleed' }), txt('title', 0.02, 0.06, 0.9, 0.32, { align: 'left', size: 2, tone: 'paper' }), panel('accent', 0, 0.5, 0.25, 0.25, { box: 'bleed' }), panel('accent3', 0.025, 0.775, 0.2, 0.2, { box: 'bleed', shape: 'circle', fit: 1 }), { ...bleed(0.25, 0.5, 0.75, 0.5), flush: true }] },
   { id: 'ti-catalogue', name: 'Catalogue title', scope: 'page', imageCount: 1, special: 'title', slots: [rule(0, 0.0018), txt('subtitle', 0, 0.025, 0.6, 0.05, { align: 'left', tone: 'accent' }), txt('title', 0, 0.1, 1, 0.36, { align: 'left', size: 2 }), ph(0.38, 0.5, 0.62, 0.5, undefined, { fit: 'photo', anchor: [1, 1] })] },
@@ -413,6 +452,7 @@ export const TEMPLATES: LayoutTemplate[] = [
   ...DESIGNED,
   ...MAGAZINE,
   ...EDITIONS,
+  ...PACING,
   // ---- whole spread
   { id: 'panorama', name: 'Panorama across spread', scope: 'spread', imageCount: 1, slots: [img(0, 0, 1, 1, { box: 'bleed' })] },
   ...MAGAZINE_SPREADS.flatMap((t) => [t, turned(t)]),
@@ -482,13 +522,15 @@ export function resolveTemplate(t: LayoutTemplate, target: PageSide | 'spread', 
     const top = box.y + slot.y * box.h + (applyGap && slot.y > eps ? half : 0);
     const bottom = box.y + (slot.y + slot.h) * box.h - (applyGap && slot.y + slot.h < 1 - eps ? half : 0);
     const rot = slot.rotationDeg ?? 0;
-    const whole = runOff({ x: left, y: top, w: right - left, h: bottom - top }, slot.to, side, settings);
+    let whole = runOff({ x: left, y: top, w: right - left, h: bottom - top }, slot.to, side, settings);
+    // On its side: the box before turning is the column's height wide and its width tall.
+    if (slot.turn) whole = { x: whole.x + (whole.w - whole.h) / 2, y: whole.y + (whole.h - whole.w) / 2, w: whole.h, h: whole.w };
     const anchor: [number, number] | undefined = slot.anchor && mirror ? [1 - slot.anchor[0], slot.anchor[1]] : slot.anchor;
     return {
       ...(anchor ? { anchor } : {}),
       slot: mirror && !slot.keepAlign && slot.align && slot.align !== 'center' ? { ...slot, align: slot.align === 'left' ? 'right' : 'left' } : slot,
       rect: typeof slot.fit === 'number' ? fitInside(whole, slot.fit, anchor) : whole,
-      rotationDeg: mirror && rot ? -rot : rot,
+      rotationDeg: slot.turn ?? (mirror && rot ? -rot : rot),
     };
   });
 }
