@@ -51,6 +51,12 @@ export function Inspector({ issueCount }: { issueCount: { error: number; warning
   useEffect(() => {
     if (selected) setTab('edit');
   }, [selected?.id]);
+  const photoFocus = useEditor((s) => s.photoFocus);
+  useEffect(() => {
+    if (!photoFocus) return;
+    setTab('edit');
+    setSub((s) => ({ ...s, image: photoFocus.tab }));
+  }, [photoFocus]);
   return (
     <aside className="inspector">
       <div className="tabs">

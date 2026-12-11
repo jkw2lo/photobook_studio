@@ -1,4 +1,4 @@
-import { duplicateElement, duplicateElements, groupElements, removeElements, reorderElement, reorderElements, setLockedMany, ungroupElements, updateElement, type Element } from '../core';
+import { autoAdjust, defaultCrop, duplicateElement, duplicateElements, findSurface, fitFrameToPhoto, gradeFromPreset, isNeutralGrade, groupElements, removeElements, reorderElement, reorderElements, setLockedMany, ungroupElements, updateElement, type Element, type ImageElement } from '../core';
 import { selectedIds, useEditor, type Selection } from './store';
 
 // Element actions shared by the inspector, the right-click menu and keyboard shortcuts.
@@ -82,4 +82,38 @@ export function group(sel: Selection) {
 export function ungroup(sel: Selection) {
   const chosen = ids();
   if (st().run('Ungroup', (d) => ungroupElements(d, sel.spreadId, chosen))) st().selectMany(sel.spreadId, chosen, sel.elementId);
+}
+
+/** The photos among what is selected (or the one right-clicked). */
+export function photosIn(sel: Selection): ImageElement[] {
+  const doc = st().doc;
+  const els = doc ? findSurface(doc, sel.spreadId)?.surface.elements ?? [] : [];
+  const chosen = many() ? ids() : [sel.elementId];
+  return els.filter((e): e is ImageElement => e.type === 'image' && !!e.assetId && chosen.includes(e.id));
+}
+
+/** Give the photos a colour look (a grade preset, or 'auto' to fix each one on its own merits). */
+export function colourPhotos(sel: Selection, look: string) {
+  const { assetMap, run } = st();
+  run('Photo colour', (d) =>
+    photosIn(sel).reduce((doc, el) => {
+      const grade = look === 'auto' ? autoAdjust(assetMap.get(el.assetId!)?.analysis ?? null) : gradeFromPreset(look);
+      return updateElement(doc, sel.spreadId, el.id, { adjust: isNeutralGrade(grade) ? undefined : grade });
+    }, d));
+}
+
+/** Turn a photo and its frame by some degrees, or (null) set it straight. */
+export function rotatePhoto(sel: Selection, el: ImageElement, by: number | null) {
+  const turned = by === null ? 0 : el.rotationDeg + by;
+  st().run(by === null ? 'Straighten' : 'Rotate', (d) => updateElement(d, sel.spreadId, el.id, { rotationDeg: ((((turned + 180) % 360) + 360) % 360) - 180 }));
+}
+
+export function fitFrame(sel: Selection, el: ImageElement) {
+  const asset = el.assetId ? st().assetMap.get(el.assetId) : undefined;
+  if (asset) st().run('Fit frame to photo', (d) => fitFrameToPhoto(d, sel.spreadId, el.id, asset));
+}
+
+export function resetCrop(sel: Selection, el: ImageElement) {
+  const asset = el.assetId ? st().assetMap.get(el.assetId) : undefined;
+  st().run('Reset crop', (d) => updateElement(d, sel.spreadId, el.id, { crop: defaultCrop(asset) }));
 }
