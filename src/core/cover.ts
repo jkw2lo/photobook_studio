@@ -10,7 +10,7 @@ import { fitInside } from './templates';
 import { coverDims, coverGeometry } from './surface';
 import { areaFilledBy, coverAreas, coverFrame, type CoverFrame } from './areas';
 import { bookInks, newArt } from './art';
-import { fitText, mixColor, readableOn, styleFields } from './typography';
+import { accentColor, fitText, mixColor, readableOn, styleFields } from './typography';
 import { MM_PER_PT } from './units';
 
 // Cover layouts. Coordinates: x = 0 at the back cover's left trim edge; back | spine | front.
@@ -54,6 +54,14 @@ export const COVER_TEMPLATES: CoverTemplate[] = [
 
 COVER_TEMPLATES.unshift(
   ...([
+    ['swiss', 'Swiss', 'An enormous title over one block of colour and one of photo.'],
+    ['tabloid', 'Tabloid', 'A front page: black bar, shouting headline, framed photo.'],
+    ['riviera', 'Riviera', 'A striped awning around the book, over a photo on colour.'],
+    ['cinema', 'Cinema', 'One widescreen photo around a black book, like a film poster.'],
+    ['tokyo', 'Tokyo', 'A huge red sun, with the title standing beside it.'],
+    ['xxl', 'XXL', 'A photo to every edge under the largest title there’s room for.'],
+    ['modular', 'Modular', 'Bauhaus squares of photo, colour and circle.'],
+    ['catalogue', 'Catalogue', 'A fine line, a light serif title and one photo, low in the corner.'],
     ['cloth', 'Cloth & plate', 'Bound in coloured cloth, with one photo set into the front.'],
     ['title', 'Monument', 'Nothing but the title, as large as it goes, on a solid colour.'],
     ['quarter', 'Quarter bound', 'A cloth spine wrapping onto a full photo, the title running up it.'],
@@ -238,7 +246,9 @@ export function coverGround(doc: Pick<BookDocument, 'style'>, templateId: string
   switch (templateId) {
     case 'ct-cloth': case 'ct-lino': case 'ct-monogram': case 'ct-title':
       return { background: accent, pattern: weave(readableOn(accent)) };
-    case 'ct-halftone': return { background: accent };
+    case 'ct-halftone': case 'ct-riviera': return { background: templateId === 'ct-riviera' ? accentColor(doc.style, 2) : accent };
+    case 'ct-cinema': case 'ct-xxl': return { background: dark };
+    case 'ct-modular': return { background: ink };
     case 'ct-kaleido': return { background: dark, pattern: weave('#ffffff') };
     default: return {};
   }
@@ -248,6 +258,7 @@ export function coverGround(doc: Pick<BookDocument, 'style'>, templateId: string
 const spineGround = (doc: BookDocument, templateId: string, photos: CoverPhotos): string => {
   if (templateId === 'ct-quarter') return doc.style.accentColor ?? DEFAULT_ACCENT;
   if (['ct-obi', 'ct-field'].includes(templateId)) return photoColour(photos) ?? '#555555';
+  if (templateId === 'ct-xxl') return photoColour(photos) ?? '#555555';
   if (templateId === 'ct-halftone') return doc.style.accentColor ?? DEFAULT_ACCENT;
   return coverGround(doc, templateId).background ?? doc.style.background;
 };
@@ -291,7 +302,48 @@ function coffeeCover(doc: BookDocument, templateId: string, photos: CoverPhotos)
   const wrapShape = (y: number, h: number, fill: string): Element => makeShapeElement(around(y, h), fill);
   const title = doc.title || 'Untitled';
 
+  const st = doc.style;
   switch (templateId) {
+    case 'ct-swiss':
+      return [...p.words([0.06, 0.05, 0.88, 0.43], { align: 'left', most: 4 }), p.shape([0, 0.52, 0.5, 0.48], p.accent), photo(0, [0.5, 0.52, 0.5, 0.48])];
+    case 'ct-tabloid':
+      return [wrapShape(0, 0.1, p.ink), ...p.words([0.06, 0.13, 0.88, 0.42], { align: 'left', most: 5, foot: true }), photo(0, [0.06, 0.59, 0.88, 0.35], { borderMm: 2.2, borderColor: p.ink })];
+    case 'ct-riviera': {
+      const ground = accentColor(st, 2);
+      const whole = around(0, 0.2);
+      const n = 24;
+      return [
+        // Across the case's trim; the first and last stripes run on round the edges.
+        ...Array.from({ length: n }, (_, i) => {
+          const span = whole.w - 2 * wrap;
+          const x0 = i === 0 ? whole.x : whole.x + wrap + (i * span) / n;
+          const x1 = i === n - 1 ? whole.x + whole.w : whole.x + wrap + ((i + 1) * span) / n;
+          return makeShapeElement({ x: x0, y: whole.y, w: x1 - x0, h: whole.h }, i % 2 ? p.paper : p.accent);
+        }),
+        photo(0, [0.14, 0.28, 0.72, 0.4]), ...p.words([0.08, 0.72, 0.84, 0.22], { color: readableOn(ground), most: 2 }),
+      ];
+    }
+    case 'ct-cinema':
+      return [wrapPhoto(0.2, 0.44), ...p.words([0.08, 0.7, 0.84, 0.22], { color: p.ink === coverGround(doc, templateId).background ? p.paper : p.ink, most: 2.2 })];
+    case 'ct-tokyo': {
+      const letters = [...title.toUpperCase()].length;
+      const stack = letters <= 12 && !title.includes(' ');
+      const pt = Math.min(2.2 * textSizeFor('title', doc), (H * 0.78) / letters / (MM_PER_PT * 1.02));
+      const sun = p.shape([0.04, 0.12, stack ? 0.7 : 0.92, 0.7], p.accent, { shape: 'circle', fit: 1 });
+      return stack
+        ? [sun, { ...makeTextElement(doc, 'title', title.toUpperCase(), { x: X + 0.76 * W, y: 0.11 * H, w: 0.18 * W, h: 0.78 * H }, { sizePt: pt }), vertical: true, lineHeight: 1.02, styleLinked: false }, ...(doc.subtitle ? [makeTextElement(doc, 'subtitle', doc.subtitle, { x: X + 0.08 * W, y: 0.88 * H, w: 0.6 * W, h: 0.05 * H }, { align: 'left' })] : [])]
+        : [sun, ...p.words([0.08, 0.72, 0.84, 0.22], { align: 'left', most: 2, foot: true })];
+    }
+    case 'ct-xxl':
+      return [{ ...wrapPhoto(0, 1), ...({ designed: true, adjust: { ...NO_GRADE, preset: 'custom', wash: { gradient: { from: '#000000', to: '#000000', angleDeg: 0 }, blend: 'normal', opacity: 0.5, clear: true } } } as Partial<ImageElement>) } as Element, ...p.words([0.06, 0.3, 0.88, 0.65], { align: 'left', color: '#ffffff', most: 6, foot: true })];
+    case 'ct-modular':
+      return [
+        photo(0, [0, 0, 0.75, 0.5]), p.shape([0.75, 0, 0.25, 0.25], accentColor(st, 3)), p.shape([0.775, 0.275, 0.2, 0.2], p.accent, { shape: 'circle', fit: 1 }),
+        p.shape([0, 0.5, 0.25, 0.25], p.accent), p.shape([0, 0.75, 0.25, 0.25], accentColor(st, 2)), p.shape([0.025, 0.775, 0.2, 0.2], p.paper, { shape: 'circle', fit: 1 }),
+        ...p.words([0.3, 0.56, 0.64, 0.38], { align: 'left', color: readableOn(p.ink), most: 2.2 }),
+      ];
+    case 'ct-catalogue':
+      return [p.shape([0.08, 0.08, 0.84, 0.002], p.ink), ...p.words([0.08, 0.11, 0.84, 0.3], { align: 'left', most: 2.4 }), photo(0, [0.08, 0.44, 0.84, 0.48], {}, { fit: 'photo', anchor: [0, 1] })];
     case 'ct-cloth':
       return [photo(0, [0.25, 0.16, 0.5, 0.42], { photoShadow: { color: '#000000', opacity: 0.35, dxMm: 0, dyMm: 0.3, blurMm: 0.9 }, designed: true }, { fit: 'photo' }), ...p.words([0.12, 0.66, 0.76, 0.2], { color: p.onAccent, most: 1 })];
     case 'ct-title':

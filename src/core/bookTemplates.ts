@@ -6,7 +6,7 @@ import { evenPageCount, isPrintable, type PageSide } from './book';
 import { applyCoverTemplate, applyStylePreset } from './commands';
 import { dayKey } from './curation';
 import { COVER_TEMPLATES } from './cover';
-import { DECOR_KINDS, decorateBook } from './decor';
+import { DECOR_KINDS, FOLIOS, decorateBook } from './decor';
 import { generateDraft, type DraftReport } from './generator';
 import { pageOfElement } from './layout';
 import { photoDays } from './calendar';
@@ -45,6 +45,14 @@ export const TEMPLATE_CATEGORIES: TemplateCategory[] = ['Coffee table', 'Simple'
 
 export const BOOK_TEMPLATES: BookTemplate[] = [
   // ---- coffee table
+  { id: 'swiss', name: 'Swiss', category: 'Coffee table', description: 'A hard grid, one red, and numerals as big as the photos.', stylePresetId: 'editorial', themeId: 'swiss', cover: 'ct-swiss', decor: ['folio:swiss'], front: ['contents'], back: ['colophon'], opener: 'opener' },
+  { id: 'tabloid', name: 'Tabloid', category: 'Coffee table', description: 'Black on yellow, thick frames, headlines that shout.', stylePresetId: 'editorial', themeId: 'tabloid', cover: 'ct-tabloid', decor: ['folio:tabloid'], front: ['contents'], back: ['the-end'], opener: 'opener' },
+  { id: 'riviera', name: 'Riviera', category: 'Coffee table', description: 'Pages flooded with hot colour, striped awnings and a low sun.', stylePresetId: 'editorial', themeId: 'riviera', cover: 'ct-riviera', decor: ['folio:riviera'], front: ['contents'], back: ['the-end'], opener: 'opener' },
+  { id: 'cinema', name: 'Cinema', category: 'Coffee table', description: 'Widescreen stills on black, with subtitles, storyboards and title cards.', stylePresetId: 'editorial', themeId: 'cinema', cover: 'ct-cinema', decor: ['folio:cinema'], front: ['contents'], back: ['the-end'], opener: 'opener' },
+  { id: 'tokyo', name: 'Tokyo', category: 'Coffee table', description: 'Headlines standing on end, a red sun, and tightly packed pages.', stylePresetId: 'editorial', themeId: 'tokyo', cover: 'ct-tokyo', decor: ['folio:tokyo'], front: ['contents'], back: ['notes'], opener: 'opener' },
+  { id: 'xxl', name: 'XXL', category: 'Coffee table', description: 'Photos to every edge, and type that nearly fills the page.', stylePresetId: 'editorial', themeId: 'xxl', cover: 'ct-xxl', decor: [], front: ['contents'], back: ['the-end'], opener: 'opener' },
+  { id: 'modular', name: 'Modular', category: 'Coffee table', description: 'Bauhaus squares: photos, circles and primary colours on one grid.', stylePresetId: 'editorial', themeId: 'modular', cover: 'ct-modular', decor: ['folio:modular'], front: ['contents'], back: ['colophon'], opener: 'opener' },
+  { id: 'catalogue', name: 'Catalogue', category: 'Coffee table', description: 'A museum catalogue: numbered figures, notes in the margin, one fine line.', stylePresetId: 'editorial', themeId: 'catalogue', cover: 'ct-catalogue', decor: ['folio:catalogue'], front: ['contents'], back: ['colophon'], opener: 'opener' },
   { id: 'monograph', name: 'Monograph', category: 'Coffee table', description: 'A cloth-bound art book: full-page photos facing framed ones, and plenty of quiet.', stylePresetId: 'minimalist', themeId: 'oxblood', cover: 'ct-cloth', decor: [], front: ['dedication'], back: ['colophon'], opener: 'opener' },
   { id: 'print-studio', name: 'Print studio', category: 'Coffee table', description: 'Every few spreads a photo becomes a three-ink screen print, with big graphic headlines.', stylePresetId: 'editorial', themeId: 'riso', cover: 'ct-screenprint', decor: ['art:screenprint'], front: ['contents'], back: ['colophon'], opener: 'opener' },
   { id: 'colour-field', name: 'Colour field', category: 'Coffee table', description: 'Photos beside abstracts made of nothing but their colours.', stylePresetId: 'editorial', themeId: 'pigment', cover: 'ct-field', decor: ['art:colorfield'], front: ['dedication'], back: ['colophon'], opener: 'opener' },
@@ -103,7 +111,7 @@ export function cleanOptions(raw: unknown): BookTemplateOptions {
     themeId: bookTheme(r.themeId) ? r.themeId! : 'white',
     tint: r.tint !== false,
     cover: COVER_TEMPLATES.some((c) => c.id === r.cover) ? r.cover! : 'cover-band',
-    decor: Array.isArray(r.decor) ? r.decor.filter((d): d is string => DECOR_KINDS.includes(d) || (typeof d === 'string' && (PATTERNS.some((p) => d === `pattern:${p.id}`) || (d.startsWith('art:') && !!artEffect(d.slice(4)))))) : [],
+    decor: Array.isArray(r.decor) ? r.decor.filter((d): d is string => DECOR_KINDS.includes(d) || (typeof d === 'string' && (PATTERNS.some((p) => d === `pattern:${p.id}`) || (d.startsWith('art:') && !!artEffect(d.slice(4))) || (d.startsWith('folio:') && FOLIOS.includes(d.slice(6)))))) : [],
     frontPages: ids(r.frontPages, FRONT_PAGES),
     backPages: ids(r.backPages, BACK_PAGES),
     chapterPages: !!r.chapterPages,
@@ -260,7 +268,7 @@ export function draftBook(doc: BookDocument, assets: PhotoAsset[], settings: Gen
   if (o) {
     const captions = !settings.includeCaptions ? 'none' : settings.captionText ?? 'date';
     book = { ...book, templateOptions: { ...o, stylePresetId: settings.stylePresetId, mix: settings.stylePresetId === MIX_STYLE ? o.mix : undefined, chapterPages: !!settings.chapterOpeners, captions, frontPages: settings.frontPages ?? [], backPages: settings.backPages ?? [] } };
-    book = decorateBook(book, o.decor);
+    book = refreshContents(decorateBook(book, o.decor));
   }
   return { doc: book, report };
 }
@@ -330,5 +338,5 @@ export function removeBookTemplate(doc: BookDocument, assets: PhotoAsset[]): { d
 export function changeTheme(doc: BookDocument, themeId: string, tint: boolean): BookDocument {
   const next = applyTheme(doc, themeId, tint);
   const o = doc.templateOptions;
-  return o ? decorateBook({ ...next, templateOptions: { ...o, themeId, tint } }, o.decor) : next;
+  return o ? refreshContents(decorateBook({ ...next, templateOptions: { ...o, themeId, tint } }, o.decor)) : next;
 }

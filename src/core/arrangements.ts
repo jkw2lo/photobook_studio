@@ -141,6 +141,46 @@ const BY_TEMPLATE: Record<string, Arrangement & { base: string }> = {
     spreads: [['film-strips', 'film-frame'], ['film-frame', 'film-frame'], ['film-frame', 'film-strips'], ['full-bleed', 'trio-hero-top']],
     pages: ['film-frame', 'trio-hero-top', 'film-strips'],
   },
+  swiss: {
+    base: 'editorial', title: 'ti-swiss', panoramas: 0, style: margins(12, 15, 14, 0, 16),
+    spreads: [['sw-number', 'full-bleed'], ['sw-split', 'sw-hang'], ['full-bleed', 'sw-red'], ['sw-hang', 'full-bleed'], ['sw-number', 'hero-note']],
+    pages: ['sw-split', 'hero-note', 'sw-hang'],
+  },
+  tabloid: {
+    base: 'editorial', title: 'ti-tabloid', panoramas: 0, style: margins(11, 11, 17, 0, 14),
+    spreads: [['tb-front', 'tb-bleed'], ['tb-grid', 'tb-side'], ['full-bleed', 'tb-front'], ['tb-side', 'tb-bleed'], ['tb-grid', 'full-bleed']],
+    pages: ['tb-front', 'tb-side', 'tb-grid'],
+  },
+  riviera: {
+    base: 'editorial', title: 'ti-riviera', panoramas: 0.08, style: margins(18, 18, 20, 0, 18),
+    spreads: [['rv-awning', 'full-bleed'], ['rv-mat', 'rv-postcard'], ['full-bleed', 'rv-sun'], ['rv-postcard', 'rv-awning'], ['rv-sun', 'rv-mat']],
+    pages: ['rv-postcard', 'rv-awning', 'rv-mat'],
+  },
+  cinema: {
+    base: 'editorial', title: 'ti-cinema', panoramas: 0.12, style: margins(14, 14, 17, 0, 14),
+    spreads: [['cn-card', 'full-bleed'], ['cn-still', 'cn-still'], ['cn-board', 'full-bleed'], ['full-bleed', 'cn-still'], ['cinema']],
+    pages: ['cn-still', 'cn-board', 'cn-card'],
+  },
+  tokyo: {
+    base: 'editorial', title: 'ti-tokyo', panoramas: 0, style: margins(11, 11, 17, 0, 15),
+    spreads: [['tk-tower', 'tk-dense'], ['full-bleed', 'tk-sun'], ['tk-dense', 'tk-strip'], ['tk-strip', 'tk-tower'], ['tk-sun', 'full-bleed']],
+    pages: ['tk-strip', 'tk-tower', 'tk-dense'],
+  },
+  xxl: {
+    base: 'editorial', title: 'ti-xxl', panoramas: 0.1, style: margins(13, 13, 15, 0, 15),
+    spreads: [['xl-volt', 'full-bleed'], ['full-bleed', 'xl-foot'], ['xl-pair', 'xl-volt'], ['xl-head', 'full-bleed'], ['xl-volt', 'xl-pair']],
+    pages: ['xl-volt', 'xl-foot', 'xl-pair'],
+  },
+  modular: {
+    base: 'editorial', title: 'ti-modular', panoramas: 0, style: margins(13, 13, 15, 0, 15),
+    spreads: [['md-big', 'md-quarters'], ['full-bleed', 'md-stack'], ['md-quarters', 'md-disc'], ['md-stack', 'full-bleed'], ['md-big', 'full-bleed']],
+    pages: ['md-big', 'md-quarters', 'md-stack'],
+  },
+  catalogue: {
+    base: 'editorial', title: 'ti-catalogue', panoramas: 0.08, style: margins(16, 18, 22, 0, 20),
+    spreads: [['cg-mat', 'full-bleed'], ['cg-essay', 'cg-plates'], ['cg-figure', 'cg-mat'], ['full-bleed', 'cg-sheet'], ['cg-plates', 'cg-figure']],
+    pages: ['cg-mat', 'cg-figure', 'cg-plates'],
+  },
   monograph: {
     base: 'minimalist', title: 'title-small', panoramas: 0.12, style: margins(20, 20, 22, 0, 20),
     spreads: [['full-bleed', 'matted'], ['cinema'], ['headline-low', 'full-bleed'], ['matted', 'hairline'], ['matted', 'full-bleed']],
@@ -312,7 +352,12 @@ export function planUnits(
         for (const s of i === 0 ? [null] : steps) {
           const p = s?.choice;
           const again = !p || pagesOf(p) !== pagesOf(c) || p.design !== c.design ? 0 : p.mirrored === c.mirrored ? 0.5 : 0.25;
-          const cost = (s?.cost ?? 0) + own + again;
+          // …and not too soon after, either.
+          const twice = (s?.from?.choice.design === c.design && pagesOf(s.from.choice) === pagesOf(c) ? 0.3 : 0)
+            // A striking page loses its punch if it keeps coming back, whatever it faces.
+            + (p ? 0.22 * c.layouts.filter((id) => id !== 'full-bleed' && p.layouts.includes(id)).length : 0)
+            + (s?.from ? 0.12 * c.layouts.filter((id) => id !== 'full-bleed' && s.from!.choice.layouts.includes(id)).length : 0);
+          const cost = (s?.cost ?? 0) + own + again + twice;
           if (!best || cost < best.cost) best = { cost, choice: c, from: s };
         }
         if (!best) return;

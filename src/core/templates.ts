@@ -22,7 +22,7 @@ export interface SlotDef {
   /** Where a frame smaller than its slot sits: 0–1 across and down. Centred unless given. */
   anchor?: [number, number];
   /** Panels: filled with the accent colour, a pale version of it, or just outlined in it. */
-  fill?: 'accent' | 'soft' | 'outline';
+  fill?: 'accent' | 'accent2' | 'accent3' | 'ink' | 'paper' | 'soft' | 'outline';
   /** Panels: a shape from the library instead of a plain rectangle. */
   shape?: string;
   /** Edges that run off the page (or, for 'inner', up to the fold) from wherever the box puts them. */
@@ -43,6 +43,13 @@ export interface SlotDef {
   size?: number;
   tone?: TextTone;
   italic?: boolean;
+  /** Words: letters stacked top to bottom. */
+  vertical?: boolean;
+  /** Words: sitting on the bottom of their box rather than hanging from its top. */
+  foot?: boolean;
+  /** Photos: darkened at one end for white words over them; bordered in ink this thick. */
+  shade?: 'top' | 'bottom';
+  inkMm?: number;
 }
 
 export interface LayoutTemplate {
@@ -82,7 +89,7 @@ const HEADLINES = ['The long way round', 'Somewhere new', 'Slow mornings', 'What
 const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
 const PLATES = ROMAN.map((n) => `Plate ${n}`);
 /** Places that count up through the book. */
-export const COUNTED = ['number', 'plate'];
+export const COUNTED = ['number', 'plate', 'take', 'figure'];
 const QUOTES = ['“The best days had no plan at all.”', '“Let’s come back.”', '“I’d do it all again.”'];
 const INTRO = 'Set the scene in a sentence or two: where you were, who was there, what made it good.';
 const CAPTION = 'Add a caption: who, where, when';
@@ -223,6 +230,69 @@ const DESIGNED: LayoutTemplate[] = [
   { id: 'title-edge', name: 'Title under an edge photo', scope: 'page', imageCount: 1, special: 'title', slots: [bleed(0, 0, 1, 0.66), txt('title', 0, 0.76, 1, 0.14), txt('subtitle', 0, 0.91, 1, 0.06)] },
 ];
 
+// Editions: the pages of the coffee-table books. Each book's share one idea, and nobody else's.
+const FULL: Edges = ['top', 'outer', 'bottom', 'inner'];
+/** A colour filling the page. */
+const flood = (fill: NonNullable<SlotDef['fill']>): SlotDef => panel(fill, 0, 0, 1, 1, { to: FULL });
+const cover = (extra: Partial<SlotDef> = {}): SlotDef => ph(0, 0, 1, 1, FULL, extra);
+const rule = (y: number, h = 0.008, x = 0, w = 1): SlotDef => panel('ink', x, y, w, h);
+/** Vertical stripes across the top of the page, like an awning. */
+const awning = (h: number): SlotDef[] => Array.from({ length: 5 }, (_, i) => panel('accent', i * 0.2, 0, 0.1, h, { box: 'bleed' }));
+const numbers = Array.from({ length: 20 }, (_, i) => String(i + 1).padStart(2, '0'));
+const figures = Array.from({ length: 40 }, (_, i) => `Fig. ${i + 1}`);
+
+const EDITIONS: LayoutTemplate[] = [
+  // ---- Swiss: a hard grid hung from thick rules, with numerals as big as the photos
+  { id: 'sw-number', name: 'Swiss numeral', scope: 'page', imageCount: 1, slots: [tx('number', 'title', 0, 0.03, 1, 0.5, numbers, { size: 6, tone: 'accent' }), rule(0.55), tx('headline', 'heading', 0, 0.585, 0.47, 0.2, HEADLINES, { size: 1.1 }), note(0, 0.86, 0.42, 0.12), ph(0.5, 0.585, 0.5, 0.415)] },
+  { id: 'sw-hang', name: 'Swiss hanging columns', scope: 'page', imageCount: 3, slots: [rule(0.05), ph(0, 0.085, 0.32, 0.68), ph(0.34, 0.085, 0.32, 0.4), ph(0.68, 0.085, 0.32, 0.54), note(0.34, 0.51, 0.3, 0.12), headline(0, 0.8, 1, 0.2, 1.3, { foot: true })] },
+  { id: 'sw-red', name: 'Swiss colour page', scope: 'page', imageCount: 1, mirrorOnLeft: true, slots: [flood('accent'), ph(0.5, 0, 0.5, 0.46, ['top', 'outer']), headline(0, 0.5, 1, 0.5, 2.4, { tone: 'onAccent', foot: true })] },
+  { id: 'sw-split', name: 'Swiss split', scope: 'page', imageCount: 2, mirrorOnLeft: true, slots: [ph(0.34, 0, 0.66, 0.655, ['top', 'outer']), ph(0.34, 0.67, 0.32, 0.33, ['bottom']), panel('accent', 0.68, 0.67, 0.32, 0.33, { to: ['outer', 'bottom'] }), rule(0.05, 0.008, 0, 0.31), tx('headline', 'heading', 0, 0.085, 0.31, 0.4, HEADLINES, { size: 1 }), note(0, 0.67, 0.3, 0.2)] },
+  // ---- Tabloid: heavy black frames, and headlines that shout
+  { id: 'tb-front', name: 'Front page', scope: 'page', imageCount: 1, slots: [panel('ink', 0, 0, 1, 0.075, { to: ['top', 'outer', 'inner'] }), kicker(0, 0.015, 0.8, { tone: 'paper' }), headline(0, 0.11, 1, 0.42, 3, { foot: true }), ph(0, 0.56, 1, 0.44, undefined, { inkMm: 1.8 })] },
+  { id: 'tb-grid', name: 'Four and a shout', scope: 'page', imageCount: 4, slots: [ph(0, 0, 0.49, 0.49, undefined, { inkMm: 1.8 }), ph(0.51, 0, 0.49, 0.49, undefined, { inkMm: 1.8 }), ph(0, 0.51, 0.49, 0.49, undefined, { inkMm: 1.8 }), ph(0.51, 0.51, 0.49, 0.49, undefined, { inkMm: 1.8 }), panel('accent', 0.16, 0.41, 0.68, 0.18), headline(0.2, 0.43, 0.6, 0.14, 1.2, { tone: 'onAccent', align: 'center' })] },
+  { id: 'tb-bleed', name: 'Photo with a label', scope: 'page', imageCount: 1, slots: [cover(), panel('ink', 0, 0.68, 0.86, 0.32, { to: ['outer', 'bottom'] }), headline(0.03, 0.71, 0.78, 0.27, 1.7, { tone: 'paper' })], mirrorOnLeft: true },
+  { id: 'tb-side', name: 'Headline up the side', scope: 'page', imageCount: 2, mirrorOnLeft: true, slots: [panel('accent', 0.72, 0, 0.28, 1, { to: ['top', 'outer', 'bottom'] }), headline(0.39, 0.41, 0.94, 0.18, 1.9, { rotationDeg: 90, tone: 'onAccent' }), ph(0, 0, 0.68, 0.49, undefined, { inkMm: 1.8 }), ph(0, 0.51, 0.68, 0.49, undefined, { inkMm: 1.8 })] },
+  // ---- Riviera: pages flooded with hot colour, awnings and a low sun
+  { id: 'rv-mat', name: 'Colour mat', scope: 'page', imageCount: 1, slots: [flood('accent'), ph(0, 0, 1, 1)] },
+  { id: 'rv-postcard', name: 'Colour mat and a headline', scope: 'page', imageCount: 1, slots: [flood('accent2'), ph(0, 0, 1, 0.66), headline(0, 0.7, 1, 0.3, 1.7, { tone: 'onAccent2', align: 'center' })] },
+  { id: 'rv-sun', name: 'Behind a low sun', scope: 'page', imageCount: 1, slots: [flood('accent3'), panel('accent', 0.14, 0, 0.72, 0.72, { shape: 'circle', fit: 1 }), ph(0, 0.36, 1, 0.42, ['outer', 'inner']), headline(0, 0.82, 1, 0.18, 1.1, { tone: 'onAccent3', align: 'center' })] },
+  { id: 'rv-awning', name: 'Under an awning', scope: 'page', imageCount: 2, slots: [...awning(0.16), ph(0, 0.2, 0.485, 0.56), ph(0.515, 0.2, 0.485, 0.56), headline(0, 0.8, 1, 0.2, 1.2, { align: 'center' })] },
+  // ---- Cinema: widescreen stills, subtitles and title cards
+  { id: 'cn-still', name: 'Widescreen still', scope: 'page', imageCount: 1, slots: [tx('take', 'label', 0, 0, 0.5, 0.05, numbers.map((n) => `Scene ${n}`), { tone: 'muted' }), ph(0, 0.2, 1, 0.56, ['outer', 'inner']), txt('caption', 0.1, 0.81, 0.8, 0.1, { flush: true, prompt: ['— Where are we going?', '— You’ll see when we get there.', '— One more, before the light goes.', '— Nobody move.'], tone: 'accent', italic: true, size: 1 })] },
+  { id: 'cn-card', name: 'Title card', scope: 'page', imageCount: 1, slots: [headline(0, 0.2, 1, 0.34, 2, { align: 'center' }), panel('accent', 0.44, 0.58, 0.12, 0.005), tx('intro', 'label', 0.1, 0.62, 0.8, 0.06, 'Place, month, year', { align: 'center' }), ph(0, 0.76, 1, 0.24, ['outer', 'inner', 'bottom'])] },
+  { id: 'cn-board', name: 'Storyboard', scope: 'page', imageCount: 3, slots: [0, 1, 2].flatMap((i) => [ph(0, i * 0.345, 0.62, 0.31), tx(`take${i + 1}`, 'label', 0.67, i * 0.345, 0.33, 0.05, `Shot ${i + 1}`, { tone: 'accent' }), tx(`shot${i + 1}`, 'body', 0.67, i * 0.345 + 0.06, 0.33, 0.22, ['Wide. We arrive.', 'Close. Nobody’s ready.', 'Cut to the sea.'][i])]) },
+  // ---- Tokyo: headlines standing on end, a red sun, and everything tightly packed
+  { id: 'tk-tower', name: 'Standing headline', scope: 'page', imageCount: 1, mirrorOnLeft: true, slots: [ph(0, 0, 0.8, 0.84, ['top', 'inner']), headline(0.84, 0, 0.16, 0.84, 0.8, { vertical: true, prompt: ['HELLO\nAGAIN', 'GOOD\nMORNING', 'LAST\nTRAIN', 'NIGHT\nWALK'] }), tx('number', 'label', 0, 0.89, 0.12, 0.05, numbers, { tone: 'accent', size: 1.6 }), note(0.14, 0.89, 0.6, 0.1)] },
+  { id: 'tk-dense', name: 'Packed page', scope: 'page', imageCount: 5, mirrorOnLeft: true, slots: [ph(0, 0, 0.64, 0.5), ph(0.66, 0, 0.34, 0.24), ph(0.66, 0.26, 0.34, 0.24), ph(0, 0.52, 0.34, 0.38), ph(0.36, 0.52, 0.64, 0.38), panel('accent', 0.6, 0.46, 0.1, 0.1, { shape: 'circle', fit: 1 }), note(0, 0.925, 0.8, 0.075, { prompt: '1 First, the big one. 2 Then something small. 3 And the thing everyone missed.' })] },
+  { id: 'tk-sun', name: 'Rising sun', scope: 'page', imageCount: 1, slots: [panel('accent', 0.02, 0, 0.96, 0.88, { shape: 'circle', fit: 1 }), ph(0.16, 0.3, 0.68, 0.5), headline(0, 0.9, 1, 0.1, 0.6, { align: 'center' })] },
+  { id: 'tk-strip', name: 'Photo over three notes', scope: 'page', imageCount: 2, slots: [ph(0, 0, 1, 0.68, ['top', 'outer', 'inner']), ph(0, 0.71, 0.32, 0.29), rule(0.71, 0.004, 0.36, 0.64), tx('headline', 'heading', 0.36, 0.735, 0.3, 0.2, HEADLINES, { size: 0.9 }), tx('intro', 'caption', 0.7, 0.735, 0.3, 0.26, INTRO)] },
+  // ---- XXL: photos to every edge, and type that nearly fills them
+  { id: 'xl-foot', name: 'Giant type, at the foot', scope: 'page', imageCount: 1, slots: [cover({ shade: 'bottom' }), headline(0, 0.4, 1, 0.6, 4, { tone: 'white', foot: true })] },
+  { id: 'xl-head', name: 'Giant type, at the top', scope: 'page', imageCount: 1, slots: [cover({ shade: 'top' }), headline(0, 0, 1, 0.6, 4, { tone: 'white' })] },
+  { id: 'xl-volt', name: 'Giant type on colour', scope: 'page', imageCount: 1, mirrorOnLeft: true, slots: [flood('accent'), headline(0, 0, 1, 0.5, 3.4, { tone: 'onAccent' }), ph(0.3, 0.52, 0.7, 0.48, ['outer', 'bottom'])] },
+  { id: 'xl-pair', name: 'Two, edge to edge', scope: 'page', imageCount: 2, slots: [ph(0, 0, 1, 0.5, ['top', 'outer', 'inner']), ph(0, 0.5, 1, 0.5, ['bottom', 'outer', 'inner'])] },
+  // ---- Modular: sixteen squares of photo, colour and circle
+  { id: 'md-big', name: 'Nine squares and colour', scope: 'page', imageCount: 1, mirrorOnLeft: true, slots: [bleed(0, 0, 0.75, 0.75), panel('accent', 0.75, 0, 0.25, 0.5, { box: 'bleed' }), panel('accent3', 0.75, 0.5, 0.25, 0.25, { box: 'bleed' }), panel('ink', 0, 0.75, 0.75, 0.25, { box: 'bleed' }), panel('accent2', 0.75, 0.75, 0.25, 0.25, { box: 'bleed' }), panel('paper', 0.775, 0.775, 0.2, 0.2, { box: 'bleed', shape: 'circle', fit: 1 }), headline(0.02, 0.79, 0.68, 0.2, 1.2, { tone: 'paper' })].map((x) => ({ ...x, flush: true })) },
+  { id: 'md-quarters', name: 'Quarters', scope: 'page', imageCount: 2, mirrorOnLeft: true, slots: [bleed(0, 0, 0.5, 0.5), panel('accent3', 0.5, 0, 0.5, 0.5, { box: 'bleed' }), panel('accent', 0.55, 0.05, 0.4, 0.4, { box: 'bleed', shape: 'circle', fit: 1 }), panel('accent2', 0, 0.5, 0.5, 0.5, { box: 'bleed' }), headline(0, 0.56, 0.42, 0.4, 1.1, { tone: 'onAccent2' }), bleed(0.5, 0.5, 0.5, 0.5)].map((x) => ({ ...x, flush: true })) },
+  { id: 'md-stack', name: 'Photos and blocks', scope: 'page', imageCount: 3, mirrorOnLeft: true, slots: [bleed(0, 0, 0.5, 0.5), bleed(0.5, 0, 0.5, 0.25), panel('accent', 0.5, 0.25, 0.25, 0.25, { box: 'bleed' }), panel('accent3', 0.75, 0.25, 0.25, 0.25, { box: 'bleed', shape: 'circle', fit: 1 }), panel('accent2', 0, 0.5, 0.25, 0.5, { box: 'bleed' }), bleed(0.25, 0.5, 0.75, 0.5)].map((x) => ({ ...x, flush: true })) },
+  { id: 'md-disc', name: 'Photo under a disc', scope: 'page', imageCount: 1, mirrorOnLeft: true, slots: [bleed(0, 0, 1, 1), panel('accent', 0.4, 0.4, 0.6, 0.6, { shape: 'circle', fit: 1 }), headline(0.52, 0.58, 0.4, 0.3, 0.9, { tone: 'onAccent', align: 'center' })].map((x) => ({ ...x, flush: true })) },
+  // ---- Catalogue: figures, notes in the margin, and one fine line
+  { id: 'cg-figure', name: 'Figure and margin note', scope: 'page', imageCount: 1, mirrorOnLeft: true, slots: [rule(0, 0.0018), tx('figure', 'label', 0.78, 0.025, 0.22, 0.05, figures, { tone: 'accent' }), note(0.78, 0.075, 0.22, 0.4), ph(0, 0.03, 0.74, 0.97)] },
+  { id: 'cg-mat', name: 'On the gallery wall', scope: 'page', imageCount: 1, slots: [flood('accent2'), ph(0.06, 0.04, 0.88, 0.8, undefined, { fit: 'photo' }), tx('figure', 'label', 0, 0.9, 0.2, 0.05, figures, { tone: 'accent' }), note(0.22, 0.9, 0.6, 0.1)] },
+  { id: 'cg-plates', name: 'Three figures', scope: 'page', imageCount: 3, mirrorOnLeft: true, slots: [rule(0, 0.0018), tx('figure', 'label', 0.78, 0.025, 0.22, 0.05, figures, { tone: 'accent' }), note(0.78, 0.075, 0.22, 0.3), ph(0, 0.03, 0.74, 0.48), ph(0, 0.53, 0.36, 0.34), ph(0.38, 0.53, 0.36, 0.34), tx('intro', 'caption', 0.78, 0.53, 0.22, 0.34, 'b, c  The same place, a little later.')] },
+  { id: 'cg-essay', name: 'Essay opening', scope: 'page', imageCount: 1, slots: [rule(0, 0.0018), headline(0, 0.06, 0.9, 0.36, 1.5), tx('intro', 'body', 0, 0.5, 0.5, 0.4, INTRO), ph(0.62, 0.5, 0.38, 0.36)] },
+  { id: 'cg-sheet', name: 'Index of plates', scope: 'page', imageCount: 6, slots: [rule(0, 0.0018), tx('figure', 'label', 0, 0.025, 0.5, 0.05, figures, { tone: 'accent' }), ...Array.from({ length: 6 }, (_, i) => ph((i % 3) * 0.345, 0.1 + Math.floor(i / 3) * 0.41, 0.31, 0.36)), note(0, 0.91, 0.6, 0.08)] },
+  // ---- title pages
+  { id: 'ti-swiss', name: 'Swiss title', scope: 'page', imageCount: 1, special: 'title', slots: [txt('title', 0, 0.02, 1, 0.42, { align: 'left', size: 2.6 }), txt('subtitle', 0, 0.465, 0.6, 0.05, { align: 'left' }), panel('accent', 0, 0.54, 0.5, 0.46, { to: ['inner', 'bottom'] }), ph(0.5, 0.54, 0.5, 0.46, ['outer', 'bottom'])] },
+  { id: 'ti-tabloid', name: 'Tabloid title', scope: 'page', imageCount: 1, special: 'title', slots: [panel('ink', 0, 0, 1, 0.075, { to: ['top', 'outer', 'inner'] }), txt('subtitle', 0, 0.018, 1, 0.05, { align: 'left', tone: 'paper' }), txt('title', 0, 0.11, 1, 0.42, { align: 'left', size: 3.4, foot: true }), ph(0, 0.56, 1, 0.44, undefined, { inkMm: 1.8 })] },
+  { id: 'ti-riviera', name: 'Riviera title', scope: 'page', imageCount: 1, special: 'title', slots: [...awning(0.2), txt('title', 0, 0.25, 1, 0.2, { size: 2 }), txt('subtitle', 0, 0.47, 1, 0.05), ph(0.14, 0.56, 0.72, 0.44)] },
+  { id: 'ti-cinema', name: 'Opening title', scope: 'page', imageCount: 1, special: 'title', slots: [txt('title', 0, 0.16, 1, 0.3, { size: 2.2, foot: true }), panel('accent', 0.44, 0.5, 0.12, 0.005), txt('subtitle', 0, 0.54, 1, 0.05, { tone: 'accent' }), ph(0, 0.7, 1, 0.3, ['outer', 'inner', 'bottom'])] },
+  { id: 'ti-tokyo', name: 'Sunrise title', scope: 'page', imageCount: 1, special: 'title', slots: [panel('accent', 0.1, 0.04, 0.8, 0.66, { shape: 'circle', fit: 1 }), ph(0.3, 0.2, 0.4, 0.36), txt('title', 0, 0.76, 1, 0.16, { align: 'left', size: 1.8 }), txt('subtitle', 0, 0.94, 1, 0.05, { align: 'left' })] },
+  { id: 'ti-xxl', name: 'Giant title', scope: 'page', imageCount: 1, special: 'title', slots: [flood('accent'), txt('title', 0, 0, 1, 0.48, { align: 'left', size: 4.5, tone: 'onAccent' }), ph(0, 0.5, 1, 0.5, ['inner', 'outer', 'bottom'])] },
+  { id: 'ti-modular', name: 'Modular title', scope: 'page', imageCount: 1, special: 'title', slots: [panel('ink', 0, 0, 1, 0.5, { box: 'bleed' }), txt('title', 0.02, 0.06, 0.9, 0.32, { align: 'left', size: 2, tone: 'paper' }), panel('accent', 0, 0.5, 0.25, 0.25, { box: 'bleed' }), panel('accent3', 0.025, 0.775, 0.2, 0.2, { box: 'bleed', shape: 'circle', fit: 1 }), { ...bleed(0.25, 0.5, 0.75, 0.5), flush: true }] },
+  { id: 'ti-catalogue', name: 'Catalogue title', scope: 'page', imageCount: 1, special: 'title', slots: [rule(0, 0.0018), txt('subtitle', 0, 0.025, 0.6, 0.05, { align: 'left', tone: 'accent' }), txt('title', 0, 0.1, 1, 0.36, { align: 'left', size: 2 }), ph(0.38, 0.5, 0.62, 0.5, undefined, { fit: 'photo', anchor: [1, 1] })] },
+];
+
 export const TEMPLATES: LayoutTemplate[] = [
   // ---- one photo
   { id: 'full-bleed', name: 'Full bleed', scope: 'page', imageCount: 1, slots: [img(0, 0, 1, 1, { box: 'bleed' })] },
@@ -342,6 +412,7 @@ export const TEMPLATES: LayoutTemplate[] = [
   },
   ...DESIGNED,
   ...MAGAZINE,
+  ...EDITIONS,
   // ---- whole spread
   { id: 'panorama', name: 'Panorama across spread', scope: 'spread', imageCount: 1, slots: [img(0, 0, 1, 1, { box: 'bleed' })] },
   ...MAGAZINE_SPREADS.flatMap((t) => [t, turned(t)]),

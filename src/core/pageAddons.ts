@@ -183,11 +183,11 @@ export function refreshContents(doc: BookDocument): BookDocument {
   const titles = entries.length ? entries.map((e) => e.title).join('\n') : NO_CHAPTERS;
   const pages = entries.map((e) => String(e.page)).join('\n');
   let changed = false;
-  const spreads = doc.spreads.map((s) => {
+  const spreads = doc.spreads.map((s, si) => {
     let touched = false;
     const elements = s.elements.map((e) => {
       if (e.type !== 'text' || !e.auto) return e;
-      const want = e.auto === 'toc' ? titles : pages;
+      const want = e.auto === 'toc' ? titles : e.auto === 'toc-pages' ? pages : e.auto === 'running' ? doc.title : String(pageNumberOf(si, pageOfElement(e, doc), doc.spreads.length) ?? '');
       if (e.text === want) return e;
       touched = true;
       return { ...e, text: want };

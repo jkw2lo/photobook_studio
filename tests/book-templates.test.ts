@@ -2,7 +2,7 @@
 // add-on pages (contents, text sections, quotes…); the contents page keeps itself up to date.
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
-  BOOK_TEMPLATES, COVER_TEMPLATES, PAGE_ADDONS, STYLE_PRESETS, arrangementFor, TEMPLATES, adjustPhotos, applyCoverTemplate, gradeFromPreset, clearPlaceholders, placeholderCount, resolveTemplate, shuffleSpreadLayout, signatureSpread, template, toneColor, updateElement, addTextPage, applyBookTemplate, applyPageAddon, bookTemplate, bookTheme, changeTheme, contentsEntries, createBook, currentOptions, decorateBook, draftBook,
+  BOOK_TEMPLATES, COVER_TEMPLATES, PAGE_ADDONS, STYLE_PRESETS, arrangementFor, TEMPLATES, adjustPhotos, pageNumberOf, pageOfElement, applyCoverTemplate, gradeFromPreset, clearPlaceholders, placeholderCount, resolveTemplate, shuffleSpreadLayout, signatureSpread, template, toneColor, updateElement, addTextPage, applyBookTemplate, applyPageAddon, bookTemplate, bookTheme, changeTheme, contentsEntries, createBook, currentOptions, decorateBook, draftBook,
   generateDraft, insertAddonSpread, insertSpreadAfter, preflight, printablePages, refreshContents, removeBookTemplate, removeSpread, removeTextPages, textPages, validateDocument,
   type BookDocument, type ImageElement, type PhotoAsset, type TextElement,
 } from '../src/core';
@@ -297,6 +297,33 @@ describe('arrangements: spreads designed as a whole', () => {
     expect(new Set(front(once)).size).toBe(front(once).length);
     expect(once.cover!.elements.filter((e) => e.type === 'text' && e.role === 'title').length).toBe(1);
     for (const some of [[], assets.slice(0, 1)]) expect(applyCoverTemplate(createBook({ title: 'T' }), id, new Map(some.map((a) => [a.id, a])), some).cover!.elements.length).toBeGreaterThan(0);
+  });
+});
+
+describe('editions', () => {
+  // Each has its own title page; all but XXL (photos to every edge, so nowhere to put them) number their pages.
+  const editions = BOOK_TEMPLATES.filter((t) => arrangementFor(t.id, t.stylePresetId)?.title.startsWith('ti-'));
+
+  it('each is a whole design of its own: type, colours, title page and cover nobody else uses', () => {
+    expect(editions.length).toBe(8);
+    expect(new Set(editions.map((t) => bookTheme(t.themeId)!.typePack)).size).toBe(8);
+    for (const t of editions) {
+      const theme = bookTheme(t.themeId)!;
+      expect(theme.accents?.length, t.id).toBe(2);
+      expect(arrangementFor(t.id, t.stylePresetId)!.title, t.id).toMatch(/^ti-/);
+    }
+  });
+
+  it.each(editions.filter((t) => t.id !== 'xxl').map((t) => t.id))('%s: page numbers say the page they are on, and stay right when pages move', (id) => {
+    const assets = tripAssets();
+    const { doc } = applyBookTemplate(book24(), assets, id);
+    const folios = (d: BookDocument) => d.spreads.flatMap((s, i) => s.elements.flatMap((e) => (e.type === 'text' && e.auto === 'folio' ? [[e.text, String(pageNumberOf(i, pageOfElement(e, d), d.spreads.length))]] : [])));
+    expect(folios(doc).length).toBeGreaterThan(4);
+    for (const [shown, real] of folios(doc)) expect(shown).toBe(real);
+    const moved = refreshContents(insertSpreadAfter(doc, 1));
+    for (const [shown, real] of folios(moved)) expect(shown).toBe(real);
+    // Off with the decorations.
+    expect(folios(decorateBook(doc, []))).toEqual([]);
   });
 });
 

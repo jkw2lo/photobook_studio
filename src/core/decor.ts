@@ -1,18 +1,18 @@
-import type { BookDocument, Element, ImageElement, ShapeElement, Spread } from './model';
+import type { BookDocument, Element, ImageElement, Rect, ShapeElement, Spread, TextTone } from './model';
 import { isPrintable, pageBleedRect, pageTrimRect, type PageSide } from './book';
 import { NO_GRADE, gradeFromPreset } from './grade';
-import { makeShapeElement, pageOfElement } from './layout';
+import { makeShapeElement, makeTextElement, pageOfElement } from './layout';
 import { DEFAULT_ACCENT } from './styles';
 import { newId } from './random';
 import { artEffect, newArt } from './art';
-import { mixColor } from './typography';
+import { mixColor, readableOn, roleSizePt } from './typography';
 
 // Page decorations: what makes a book template look like itself beyond its colours — tape on the
 // corners of prints, photos cut to arches, colour blocks, sprocket holes. They go on drafted photo
 // pages only (never on text pages, locked spreads or photos that run off the page), and everything
 // they add or change is marked `decor`, so it can be taken off again cleanly.
 //
-// Kinds: tape · prints · arches · rounded · circles · ovals · keyline · corners · block · film · bw · pattern:<id> · art:<id>
+// Kinds: tape · prints · arches · rounded · circles · ovals · keyline · corners · block · film · bw · pattern:<id> · art:<id> · folio:<look>
 
 /** What can be done to the photos themselves (one at a time). */
 export const PHOTO_FINISHES = ['tape', 'prints', 'arches', 'rounded', 'circles', 'ovals', 'corners'];
@@ -33,6 +33,42 @@ function fromCentre(el: Element, dx: number, dy: number): { x: number; y: number
 
 const shape = (rect: { x: number; y: number; w: number; h: number }, fill: string, extra: Partial<ShapeElement> = {}): ShapeElement => ({ ...makeShapeElement(rect, fill), decor: true, ...extra });
 
+/** Looks for page numbers and running titles. */
+export const FOLIOS = ['swiss', 'tabloid', 'riviera', 'cinema', 'tokyo', 'xxl', 'modular', 'catalogue'];
+
+/** A page's number (and the book's title), drawn in the book's own way; kept off photos, and readable on panels. */
+function folio(doc: BookDocument, elements: Element[], side: PageSide, look: string): Element[] {
+  const s = doc.settings;
+  const t = pageTrimRect(side, s);
+  const k = Math.min(t.w, t.h) / 203.2;
+  const m = s.safeMarginMm + 1;
+  const h = 4.6 * k;
+  const left = side === 'left';
+  const top = look === 'swiss' || look === 'modular';
+  const y = top ? m - 0.5 : t.h - m - h + 0.5;
+  const centred = look === 'catalogue' || look === 'cinema';
+  /** A box against the outer edge (or in from it). */
+  const at = (w: number, from = 0): Rect => ({ x: left ? t.x + m + from : t.x + t.w - m - from - w, y, w, h });
+  const number = centred ? { x: t.x + t.w / 2 - 12 * k, y, w: 24 * k, h } : at(look === 'tabloid' ? 11 * k : 12 * k);
+  const title = look === 'xxl' || look === 'riviera' || look === 'cinema' ? null : centred ? null : at(62 * k, 16 * k);
+  const words = (auto: 'folio' | 'running', box: Rect, size: number, align: 'left' | 'center' | 'right', tone?: TextTone): Element[] => {
+    const hits = (e: Element) => e.xMm < box.x + box.w && e.xMm + e.widthMm > box.x && e.yMm < box.y + box.h && e.yMm + e.heightMm > box.y;
+    const under = elements.filter((e) => hits(e) && !e.rotationDeg);
+    if (under.some((e) => e.type === 'image' || e.type === 'text')) return [];
+    const panel = under.filter((e): e is ShapeElement => e.type === 'shape' && e.fill !== 'none' && e.opacity > 0.5).pop();
+    const el = makeTextElement(doc, 'label', auto === 'folio' ? '0' : doc.title, box, { align, tone, sizePt: Math.round(roleSizePt(doc, 'label') * size * 2) / 2 });
+    return [{ ...el, auto, decor: true, letterSpacingEm: 0, styleLinked: false, ...(panel ? { color: readableOn(panel.fill), tone: undefined } : {}) }];
+  };
+  const edge = left ? 'left' as const : 'right' as const;
+  const bar = look === 'tabloid' && !elements.some((e) => e.type === 'image' && e.xMm < number.x + number.w && e.xMm + e.widthMm > number.x && e.yMm + e.heightMm > number.y)
+    ? [shape({ x: number.x - 0.5, y: number.y - 0.8, w: number.w + 1, h: h + 1.2 }, doc.style.textColor)] : [];
+  return [
+    ...bar,
+    ...words('folio', number, look === 'riviera' ? 1.5 : 1.05, centred ? 'center' : look === 'tabloid' ? 'center' : edge, look === 'tabloid' ? 'paper' : look === 'catalogue' || look === 'tokyo' ? 'text' : look === 'cinema' ? 'muted' : 'accent'),
+    ...(title ? words('running', title, 0.95, edge, 'text') : []),
+  ];
+}
+
 /** Photo pages only: text pages and the title page keep their own design. */
 const isPhotoPage = (spread: Spread, side: PageSide) => {
   const l = spread.layout?.[side] ?? '';
@@ -44,7 +80,7 @@ export function undecorateSpread(doc: BookDocument, spread: Spread): Spread {
   if (spread.locked || (!spread.decor && !spread.elements.some((e) => e.decor))) return spread;
   const cards = new Map(spread.elements.filter((e) => e.decor && e.type === 'shape' && e.groupId).map((e) => [e.groupId!, e as ShapeElement]));
   const elements = spread.elements
-    .filter((e) => !(e.decor && e.type === 'shape'))
+    .filter((e) => !(e.decor && (e.type === 'shape' || e.type === 'text')))
     .map((e): Element => {
       if (!e.decor || e.type !== 'image') return e;
       const { decor: _d, mask, groupId, ...kept } = e;
@@ -157,6 +193,8 @@ function decorateSpread(doc: BookDocument, spread: Spread, index: number, kinds:
     const el = big && (around.get(big.id)?.el ?? big);
     if (big && el) around.set(big.id, { ...around.get(big.id), el: { ...el, decor: true, designed: true, adjust: { ...NO_GRADE, preset: 'custom', art: newArt(art!, doc.style) } } });
   }
+  const look = kinds.find((k) => k.startsWith('folio:'))?.slice(6);
+  const furniture = look && FOLIOS.includes(look) ? (['left', 'right'] as const).flatMap((side) => (isPrintable(index, side, n) && isPhotoPage({ ...spread, layout: { ...spread.layout, spread: undefined } }, side) && spread.elements.some((e) => e.type === 'image') ? folio(doc, spread.elements, side, look) : [])) : [];
   const pattern = kinds.find((k) => k.startsWith('pattern:'));
   if (pattern && photoPage && !spread.pattern) {
     next.pattern = { id: pattern.slice(8), color: accent, opacity: 0.16, sizeMm: 8 };
@@ -173,6 +211,7 @@ function decorateSpread(doc: BookDocument, spread: Spread, index: number, kinds:
       const a = around.get(e.id);
       return a ? [...(a.before ? [a.before] : []), a.el, ...(a.after ? [a.after] : [])] : [e];
     }),
+    ...furniture,
   ];
   if (decorated.length) next.decor = decorated;
   return next;

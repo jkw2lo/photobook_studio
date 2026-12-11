@@ -2,7 +2,7 @@ import type { BookDocument, BookStyle, Element } from './model';
 import { updateStyle } from './commands';
 import { gradeFromPreset } from './grade';
 import { DEFAULT_ACCENT } from './styles';
-import { applyTypePack, mixColor } from './typography';
+import { accentColor, applyTypePack, mixColor } from './typography';
 
 // Themes: a book's colours, type and photo tint, independent of how its pages are arranged. A theme
 // goes on (or comes off) in place: every page keeps its photos, layout and words.
@@ -13,6 +13,8 @@ export interface BookTheme {
   background: string;
   textColor: string;
   accent: string;
+  /** More accents, for designs that use several. */
+  accents?: string[];
   typePack: string;
   /** Colour grade for the photos (a grade preset id). */
   grade?: string;
@@ -38,6 +40,14 @@ export const BOOK_THEMES: BookTheme[] = [
   { id: 'nursery', name: 'Keepsake', background: '#fdfbf7', textColor: '#35454f', accent: '#a9c3cf', typePack: 'nursery' },
   { id: 'studio', name: 'Studio', background: '#eeebe6', textColor: '#1f1f1f', accent: '#e0532f', typePack: 'archive' },
   { id: 'noir', name: 'Noir', background: '#101114', textColor: '#f2eadb', accent: '#c6a15b', typePack: 'couture' },
+  { id: 'swiss', name: 'Swiss red', background: '#ffffff', textColor: '#0d0d0d', accent: '#e5231b', accents: ['#0d0d0e', '#e9e9e6'], typePack: 'swiss' },
+  { id: 'tabloid', name: 'Tabloid', background: '#ffe100', textColor: '#0a0a0a', accent: '#ff3d2e', accents: ['#0a0a0b', '#ffffff'], typePack: 'tabloid' },
+  { id: 'riviera', name: 'Riviera', background: '#fff3df', textColor: '#3a1230', accent: '#f2542d', accents: ['#0e6ba8', '#f4a6b7'], typePack: 'riviera' },
+  { id: 'cinema', name: 'Cinema', background: '#0b0b0c', textColor: '#f3f0e8', accent: '#f6c945', accents: ['#1c1c20', '#b3372a'], typePack: 'cinema' },
+  { id: 'tokyo', name: 'Tokyo', background: '#f8f8f4', textColor: '#16161a', accent: '#e60033', accents: ['#1d50a2', '#e4e4dc'], typePack: 'tokyo' },
+  { id: 'xxl', name: 'Volt', background: '#101011', textColor: '#f6f6f1', accent: '#d7ff3e', accents: ['#f6f6f2', '#5b5bff'], typePack: 'xxl' },
+  { id: 'modular', name: 'Bauhaus', background: '#f3ead9', textColor: '#1a1a1a', accent: '#e2402a', accents: ['#1f4ea1', '#f3b61f'], typePack: 'modular' },
+  { id: 'catalogue', name: 'Museum', background: '#f6f4ee', textColor: '#232220', accent: '#c8442b', accents: ['#e3dfd3', '#8f8a7d'], typePack: 'catalogue' },
   { id: 'oxblood', name: 'Oxblood cloth', background: '#fbf9f5', textColor: '#1c1715', accent: '#6e2a2a', typePack: 'atelier' },
   { id: 'riso', name: 'Riso print', background: '#f6efe1', textColor: '#1b2a6b', accent: '#ff5a4a', typePack: 'archive' },
   { id: 'pigment', name: 'Pigment', background: '#f7f5f0', textColor: '#20252c', accent: '#31506e', typePack: 'gallery' },
@@ -54,7 +64,7 @@ export function bookTheme(id: string | undefined): BookTheme | undefined {
 }
 
 /** The colours pages and covers draw their shapes in. */
-const palette = (s: BookStyle) => [s.background, s.textColor, s.accentColor ?? DEFAULT_ACCENT, mixColor(s.textColor, s.background, 0.55)];
+const palette = (s: BookStyle) => [s.background, s.textColor, s.accentColor ?? DEFAULT_ACCENT, mixColor(s.textColor, s.background, 0.55), accentColor(s, 2), accentColor(s, 3)];
 
 /**
  * Put a theme on: type, paper, ink and accent colours, and (with `tint`) its colour grade. Shapes
@@ -67,7 +77,7 @@ export function applyTheme(doc: BookDocument, themeId: string, tint = true): Boo
   const before = palette(doc.style);
   const oldGrade = bookTheme(doc.style.themeId)?.grade;
   let next = applyTypePack(doc, t.typePack);
-  next = updateStyle(next, { background: t.background, textColor: t.textColor, accentColor: t.accent, themeId: t.id });
+  next = updateStyle(next, { background: t.background, textColor: t.textColor, accentColor: t.accent, accents: t.accents, themeId: t.id });
   const after = palette(next.style);
   const swap = (c: string) => {
     const i = before.indexOf(c);

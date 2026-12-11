@@ -1,6 +1,6 @@
 # Photobook Studio
 
-A local-first photobook editor: import a folder of photos, get an automatic first draft of the whole book, refine it spread by spread, and export a print-ready PDF. Photos, thumbnails and projects never leave your computer.
+A local-first editor for photobooks and coffee-table books: import a folder of photos, get an automatic first draft of the whole book, refine it spread by spread, and export a print-ready PDF. Photos, thumbnails and projects never leave your computer.
 
 ## Run it
 
@@ -67,7 +67,7 @@ Autosave runs about 0.6 s after every edit. **Print › Versions** restores any 
 
 **Guided setup.** A new project opens in a short walk-through: photos, style (how they are arranged), template, theme (colours and type), then words. Every choice is previewed with your own photos, the whole book at a time, and nothing is made until **Create my book**. Skip it at any point; posters get a shorter version.
 
-**Book templates** (Layout › Templates): twenty-one designs, from Monograph and Print studio (coffee-table books) and Just photos and Fine line to Coastline (a travel-magazine feature), Casa (interiors), Black tie (fashion), Instant prints and Film roll. **Browse templates** (or **Change…**) shows them all on your photos before you pick, each with its cover and three of its spreads. Every template has its own cover and its own short sequence of spreads, with facing pages designed together; the draft follows that order, and steps off it only where your photos' shapes need it. A template is a starting point made of parts you can change separately afterwards:
+**Book templates** (Layout › Templates): twenty-nine designs. First come the coffee-table editions, each a complete art direction with its own type, colours, grid, page numbers, title page and cover: Swiss, Tabloid, Riviera, Cinema, Tokyo, XXL, Modular, Catalogue, Monograph, Print studio and Colour field. Then the rest, from Just photos and Fine line to Coastline (a travel-magazine feature), Casa (interiors), Black tie (fashion), Instant prints and Film roll. **Browse templates** (or **Change…**) shows them all on your photos before you pick, each with its cover and three of its spreads. Every template has its own cover and its own short sequence of spreads, with facing pages designed together; the draft follows that order, and steps off it only where your photos' shapes need it. A template is a starting point made of parts you can change separately afterwards:
 
 - **Theme:** twenty-eight sets of colours, type and (optionally) a photo tint. Changes in place; pages keep their layout.
 - **Page decorations:** tape, instant-print borders, arches, corners, page frames, colour panels, sprocket holes, patterns. On or off.

@@ -64,7 +64,10 @@ describe('templates', () => {
           expect(r.rect.w).toBeGreaterThan(0);
           expect(r.rect.h).toBeGreaterThan(0);
           const box = side === 'spread' ? spreadBleedRect(book.settings) : r.slot.box === 'bleed' || r.slot.to ? pageBleedRect(side, book.settings) : pageContentRect(side, book.settings, style);
-          expect(containsRect(box, r.rect)).toBe(true);
+          // Words turned on end take up their box sideways.
+          const turned = Math.abs(Math.abs(r.rotationDeg) - 90) < 1;
+          const rect = turned ? { x: r.rect.x + (r.rect.w - r.rect.h) / 2, y: r.rect.y + (r.rect.h - r.rect.w) / 2, w: r.rect.h, h: r.rect.w } : r.rect;
+          expect(containsRect(box, rect), `${t.id} ${side}`).toBe(true);
         }
       }
     }

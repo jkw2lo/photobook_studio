@@ -3,10 +3,11 @@ import { pageTrimRect, type PageSide } from './book';
 import { aspectOf } from './curation';
 import { defaultCrop, imagePlacement, innerBox } from './geometry';
 import { newId, type Rng } from './random';
-import { DEFAULT_ACCENT, type StylePreset } from './styles';
-import { fitInside, pageTemplatesFor, resolveTemplate, template, type LayoutTemplate, type ResolvedSlot } from './templates';
+import type { StylePreset } from './styles';
+import { COUNTED, fitInside, pageTemplatesFor, resolveTemplate, template, type LayoutTemplate, type ResolvedSlot } from './templates';
 import { clamp, MM_PER_PT } from './units';
-import { fitText, roleSizePt, roleStyle, styleFields } from './typography';
+import { NO_GRADE } from './grade';
+import { accentColor, fitText, roleSizePt, roleStyle, styleFields } from './typography';
 
 // Turning (template + photos) into concrete page elements. Shared by the generator and by
 // manual "apply layout" / "shuffle layout" commands so both produce identical results.
@@ -204,9 +205,14 @@ export function layoutPage(
         elements.push(...instantPrint(doc, asset, rect, text));
         continue;
       }
-      elements.push(makeImageElement(doc, asset, rect, r.rotationDeg, r.slot.box === 'bleed' || !!r.slot.to?.length));
+      const el = makeImageElement(doc, asset, rect, r.rotationDeg, r.slot.box === 'bleed' || !!r.slot.to?.length);
+      const shaded = r.slot.shade && (text.placeholders || text.slots?.headline);
+      elements.push({
+        ...el, ...(r.slot.inkMm && !isCutout(asset) ? { borderMm: r.slot.inkMm, borderColor: doc.style.textColor } : {}),
+        ...(shaded ? { designed: true, adjust: { ...NO_GRADE, preset: 'custom', wash: { gradient: { from: '#000000', to: '#000000', angleDeg: r.slot.shade === 'top' ? 180 : 0 }, blend: 'normal' as const, opacity: 0.55, clear: true } } } : {}),
+      });
     } else if (r.slot.kind === 'panel') {
-      const accent = doc.style.accentColor ?? DEFAULT_ACCENT;
+      const accent = r.slot.fill === 'accent2' ? accentColor(doc.style, 2) : r.slot.fill === 'accent3' ? accentColor(doc.style, 3) : r.slot.fill === 'ink' ? doc.style.textColor : r.slot.fill === 'paper' ? doc.style.background : accentColor(doc.style);
       const line = r.slot.fill === 'outline';
       elements.push({
         ...makeShapeElement(r.rect, line ? 'none' : accent, r.slot.fill === 'soft' ? 0.4 : 1), layoutPart: true,
@@ -217,15 +223,19 @@ export function layoutPage(
       const typed = r.slot.key ? text.slots?.[r.slot.key] : undefined;
       const own = r.slot.key && r.slot.key !== 'caption' ? undefined : role === 'caption' ? text.caption : role === 'title' ? text.title : role === 'heading' ? text.heading : role === 'body' ? text.body : role === 'label' ? text.label : text.subtitle;
       const prompts = text.placeholders && r.slot.prompt ? [r.slot.prompt].flat() : [];
-      const suggested = !typed && !own && prompts.length > 0;
+      // Numbers that count through the book (01, Fig. 3, Plate II) are part of the design, not words to write: they print.
+      const suggested = !typed && !own && prompts.length > 0 && !(r.slot.key && COUNTED.includes(r.slot.key));
       const value = typed ?? own ?? prompts[((r.slot.key ? text.counts?.[r.slot.key] : undefined) ?? text.nth ?? 0) % Math.max(1, prompts.length)];
       if (!value) continue; // nothing to say, nothing suggested: leave the space
       const base = roleSizePt(doc, role) * (r.slot.size ?? 1);
       const st = roleStyle(doc.style, role);
-      const sizePt = r.slot.size && role !== 'caption' && role !== 'body' ? fitText(st, value, r.rect, base).pt : Math.round(base * 2) / 2;
+      // Stacked letters: each line's a column, so it's their number and height that has to fit.
+      const fitted = r.slot.vertical ? { pt: Math.min(base, r.rect.h / Math.max(...value.split('\n').map((l) => [...l].length)) / (MM_PER_PT * st.lineHeight)), heightMm: r.rect.h } : r.slot.size && role !== 'caption' && role !== 'body' ? fitText(st, value, r.rect, base) : null;
+      const sizePt = fitted ? Math.round(fitted.pt * 2) / 2 : Math.round(base * 2) / 2;
+      const rect = r.slot.foot && fitted ? { ...r.rect, y: r.rect.y + r.rect.h - fitted.heightMm, h: fitted.heightMm } : r.rect;
       elements.push({
-        ...makeTextElement(doc, role, value, r.rect, { align: r.slot.align, rotationDeg: r.rotationDeg, tone: r.slot.tone, sizePt }),
-        ...(r.slot.key || r.slot.prompt ? { slot: r.slot.key ?? role } : {}), ...(suggested ? { placeholder: true } : {}), ...(r.slot.italic ? { italic: true } : {}),
+        ...makeTextElement(doc, role, value, rect, { align: r.slot.align, rotationDeg: r.rotationDeg, tone: r.slot.tone, sizePt }),
+        ...(r.slot.key || r.slot.prompt ? { slot: r.slot.key ?? role } : {}), ...(suggested ? { placeholder: true } : {}), ...(r.slot.italic ? { italic: true } : {}), ...(r.slot.vertical ? { vertical: true } : {}),
       });
     }
   }

@@ -98,6 +98,8 @@ export interface BookStyle {
   captionMode: CaptionMode;
   /** Colour of small details (icons, tape, colour blocks). Missing = the default red. */
   accentColor?: string;
+  /** More accent colours, for designs that use several. */
+  accents?: string[];
   /** Theme the colours and type came from (see core/themes). */
   themeId?: string;
   /** The book's own mix of pages, in place of a ready-made style (see core/mix). */
@@ -234,7 +236,7 @@ export interface Gradient {
 export type TextRole = 'title' | 'subtitle' | 'heading' | 'caption' | 'body' | 'quote' | 'label';
 
 /** 'paper' and 'onAccent' read on dark photos and on the accent colour. */
-export type TextTone = 'text' | 'muted' | 'accent' | 'paper' | 'onAccent';
+export type TextTone = 'text' | 'muted' | 'accent' | 'accent2' | 'accent3' | 'paper' | 'onAccent' | 'onAccent2' | 'onAccent3' | 'white';
 
 export interface TextElement extends ElementBase {
   type: 'text';
@@ -283,8 +285,8 @@ export interface TextElement extends ElementBase {
   placeholder?: boolean;
   /** Colour by its part in the theme, in place of its style's (so it follows theme changes). */
   tone?: TextTone;
-  /** Filled in automatically: the table of contents' chapter titles or their page numbers. */
-  auto?: 'toc' | 'toc-pages';
+  /** Filled in automatically: the table of contents' chapter titles or their page numbers; this page's number; the book's title. */
+  auto?: 'toc' | 'toc-pages' | 'folio' | 'running';
   /** 0–1, the whole box (text, background, outline, shadow). Missing = 1. */
   opacity?: number;
   /** Follows its role's style; false once its font or size is edited by hand. */

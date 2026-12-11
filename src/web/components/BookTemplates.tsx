@@ -252,7 +252,7 @@ export function CoverOptions({ prefix = '' }: { prefix?: string }) {
 }
 
 const DECOR_NAMES: Record<string, string> = { tape: 'tape', prints: 'instant prints', arches: 'arches', rounded: 'rounded photos', circles: 'round photos', ovals: 'oval photos', keyline: 'page frame', corners: 'corners', block: 'colour panels', film: 'sprocket holes', bw: 'black-and-white pages' };
-export const decorLabel = (kinds: string[]) => kinds.map((k) => DECOR_NAMES[k] ?? (k.startsWith('art:') ? `${artEffect(k.slice(4))?.name.toLowerCase() ?? 'art'} photos` : 'pattern')).join(', ');
+export const decorLabel = (kinds: string[]) => kinds.map((k) => DECOR_NAMES[k] ?? (k.startsWith('folio:') ? 'page numbers' : k.startsWith('art:') ? `${artEffect(k.slice(4))?.name.toLowerCase() ?? 'art'} photos` : 'pattern')).join(', ');
 
 export function ThemeDot({ theme, on, onClick }: { theme: BookTheme; on: boolean; onClick: () => void }) {
   const title = typePack(theme.typePack).roles.title;
