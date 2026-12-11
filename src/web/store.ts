@@ -58,6 +58,8 @@ interface EditorState {
   collageFocus: number;
   /** Bumped to open the book's Draft tab. */
   draftFocus: number;
+  /** Bumped to open one of the photo panel's tabs. */
+  photoFocus: { tab: 'adjust' | 'cutout' | 'position'; n: number } | null;
   /** Result of the last book draft, shown in the Draft tab. */
   draftReport: DraftReport | null;
   /** Photo shown in the library's preview pane. */
@@ -87,6 +89,7 @@ interface EditorState {
   toggleGuides(): void;
   setCrop(id: string | null): void;
   setSwapSource(sel: Selection | null): void;
+  focusPhoto(tab: 'adjust' | 'cutout' | 'position'): void;
   refreshAssets(): Promise<void>;
   patchAsset(assetId: string, patch: { rating?: number; favorite?: boolean; excluded?: boolean }): Promise<void>;
   /** Import a folder; `link` also keeps it in sync from now on. */
@@ -141,6 +144,7 @@ export const useEditor = create<EditorState>((set, get) => ({
   syncing: false,
   collageFocus: 0,
   draftFocus: 0,
+  photoFocus: null,
   draftReport: null,
   previewAssetId: null,
   toasts: [],
@@ -276,6 +280,7 @@ export const useEditor = create<EditorState>((set, get) => ({
   toggleGuides: () => set((s) => ({ showGuides: !s.showGuides })),
   setCrop: (cropElementId) => set({ cropElementId }),
   setSwapSource: (swapSource) => set({ swapSource }),
+  focusPhoto: (tab) => set((s) => ({ photoFocus: { tab, n: (s.photoFocus?.n ?? 0) + 1 } })),
 
   async refreshAssets() {
     const { projectId } = get();

@@ -1,4 +1,4 @@
-import { produce, type Draft } from 'immer';
+import { current, produce, type Draft } from 'immer';
 import type { BindingId, BookDocument, BookSettings, BookStyle, Element, ImageElement, PhotoAsset, PrinterId, Spread, TextRole } from './model';
 import { blankSpread, pageContentRect, pageTrimRect, type PageSide } from './book';
 import { aspectOf, dateRangeOf } from './curation';
@@ -60,7 +60,11 @@ export function duplicateElement(doc: BookDocument, spreadId: string, elementId:
   const next = produce(doc, (d) => {
     const s = findSpread(d, spreadId);
     const el = findElement(s, elementId);
-    s.elements.push({ ...structuredClone(el), id, xMm: el.xMm + 5, yMm: el.yMm + 5, locked: false } as Draft<Element>);
+    // `el` is an immer draft (a proxy), which structuredClone can't copy: take a plain copy first.
+    const copy = { ...structuredClone(current(el)), id, xMm: el.xMm + 5, yMm: el.yMm + 5, locked: false } as Draft<Element>;
+    if (copy.type === 'image') delete copy.pinned;
+    delete copy.groupId;
+    s.elements.push(copy);
   });
   return { doc: next, newId: id };
 }
@@ -208,7 +212,7 @@ export function insertSpreadAfter(doc: BookDocument, index: number): BookDocumen
 export function duplicateSpread(doc: BookDocument, index: number): BookDocument {
   if (!isMiddle(doc, index)) throw new CommandError('Only inner spreads can be duplicated');
   return produce(doc, (d) => {
-    const copy = structuredClone(d.spreads[index]) as Spread;
+    const copy = structuredClone(current(d.spreads[index])) as Spread;
     copy.id = newId();
     copy.locked = false;
     copy.elements = copy.elements.map((e) => ({ ...e, id: newId() }));

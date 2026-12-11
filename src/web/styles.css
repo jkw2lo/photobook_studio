@@ -714,3 +714,27 @@ input[type='checkbox'] { accent-color: var(--accent); width: 15px; height: 15px;
   .library { height: 72vh; flex: none; border-right: 0; border-top: 1px solid var(--line); }
   .inspector { height: 80vh; flex: none; border-left: 0; border-top: 1px solid var(--line); }
 }
+
+/* Right-click ring on photos */
+.radial { position: fixed; z-index: 61; overflow: visible; pointer-events: none; filter: drop-shadow(0 10px 24px rgba(0, 0, 0, 0.5)); animation: radial-in 0.11s ease-out; }
+.radial-item, .radial-hub { pointer-events: auto; cursor: pointer; }
+.radial-item > path { fill: rgba(36, 36, 40, 0.97); stroke: rgba(255, 255, 255, 0.07); transition: fill 0.08s; }
+.radial-item text { fill: var(--text); font-size: 10px; }
+.radial-item .icon { color: var(--muted); }
+.radial-item:hover > path, .radial-item.active > path { fill: #46464d; }
+.radial-item:hover .icon, .radial-item.active .icon, .radial-item.on .icon { color: var(--accent); }
+.radial-item.on text { fill: var(--accent); }
+.radial-item.danger:hover > path, .radial-item.danger.active > path { fill: #5a2a26; }
+.radial-item.danger .icon { color: var(--error); }
+.radial-item.disabled { cursor: default; }
+.radial-item.disabled > g { opacity: 0.35; }
+.radial-item.disabled:hover > path { fill: rgba(36, 36, 40, 0.97); }
+.radial-more { fill: var(--muted); }
+.radial-hub circle { fill: var(--panel); stroke: var(--line); }
+.radial-hub:hover circle { fill: var(--panel-3); }
+.radial-hub text { fill: var(--text); font-size: 10px; font-weight: 600; }
+.radial-hub .icon { color: var(--muted); }
+.radial-outer { animation: radial-fan 0.1s ease-out; }
+@keyframes radial-in { from { opacity: 0; transform: scale(0.85); } }
+@keyframes radial-fan { from { opacity: 0; transform: scale(0.9); } }
+@media (prefers-reduced-motion: reduce) { .radial, .radial-outer { animation: none; } }

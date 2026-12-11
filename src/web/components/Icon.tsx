@@ -36,6 +36,12 @@ const PATHS: Record<string, string> = {
   fit: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5',
   front: 'M8 8h12v12H8zM4 4h12v4M4 4v12h4',
   history: 'M3 12a9 9 0 103-6.7L3 8M3 3v5h5M12 7v5l3 3',
+  palette: 'M12 3a9 9 0 100 18c1.1 0 1.5-.8 1.2-1.6-.4-1 .3-1.9 1.3-1.9H17a4 4 0 004-4c0-5.5-4-10.5-9-10.5zM7.5 11a1 1 0 100-.01M10 7a1 1 0 100-.01M15 7.5a1 1 0 100-.01',
+  scissors: 'M6 9a3 3 0 100-6 3 3 0 000 6zM6 21a3 3 0 100-6 3 3 0 000 6zM20 4L8.2 15.8M14.5 14.5L20 20M8.2 8.2L12 12',
+  circle: 'M12 20a8 8 0 100-16 8 8 0 000 16z',
+  heart: 'M12 20s-7.5-4.6-7.5-10A4.2 4.2 0 0112 7.6 4.2 4.2 0 0119.5 10c0 5.4-7.5 10-7.5 10z',
+  sliders: 'M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M8 10v4M16 16v4',
+  'rotate-left': 'M4 11a8 8 0 112.3 5.7M4 4v7h7',
 };
 
 export function Icon({ name, size = 16 }: { name: string; size?: number }) {

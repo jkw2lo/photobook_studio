@@ -201,7 +201,7 @@ Instead of picking fonts one at a time, choose a **type pack** in the Book tab: 
 
 Measured with `tests/e2e/perf.spec.ts`: a 500-photo library and a 60-page book, CPU slowed 4× to stand in for a slower laptop. Before this work, each drag step cost **15.3 ms** of main-thread work — nearly the whole 16.7 ms frame. Now it's **2.6–3.6 ms** (varies run to run). What changed: pointer moves are coalesced to one update per animation frame; filmstrip thumbnails and library tiles are memoized and only re-render when their own content changes; preflight runs on committed edits at low priority, not mid-drag; the editor shell subscribes to narrow slices of state.
 
-Also new: hover outlines, a swap handle on every photo (drag it onto another photo to swap), a right-click menu on any element (pin, keep crop, crop, swap, order, duplicate, lock, delete), pinch / ⌘-scroll zoom, previous/next arrows beside the page, an add-spread button in the filmstrip, neighbouring spreads preloaded, one undo step per colour pick and per crop-zoom scroll.
+Also new: hover outlines, a swap handle on every photo (drag it onto another photo to swap), a right-click menu on any element (pin, keep crop, crop, swap, order, duplicate, lock, delete), with a two-ring menu around the pointer on photos (point at a kind of edit, and its actions fan out around it), pinch / ⌘-scroll zoom, previous/next arrows beside the page, an add-spread button in the filmstrip, neighbouring spreads preloaded, one undo step per colour pick and per crop-zoom scroll.
 
 ## Tests
 
