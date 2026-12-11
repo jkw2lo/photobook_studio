@@ -1,29 +1,32 @@
 import { useEffect, useState } from 'react';
 import {
-  STYLE_PRESETS, TEMPLATE_EXTRA_PAGES, binding, bookTemplate, defaultGenerationSettings, finishTemplateBook, evenPageCount, generateDraft, printer, typePack, type GenerationSettings,
-  type PhotoAsset,
+  STYLE_PRESETS, applyStylePreset, applyTheme, binding, currentOptions, defaultGenerationSettings, draftBook, evenPageCount, fitPageCount, printer, typePack,
+  type GenerationSettings, type PhotoAsset,
 } from '../../core';
 import { useEditor } from '../store';
 import { Icon } from './Icon';
 
 /**
- * Run the generator as one undoable step and remember its report for the panel. A book started
- * from a template keeps its template pages (front matter, chapter openers, closing pages and the
- * words typed on them) as long as its style stays the template's.
+ * Run the generator as one undoable step and remember its report for the panel. A book made from a
+ * template keeps it — its colours, decorations and text pages (with the words typed on them) —
+ * whatever style it is drafted in. Pages there are no photos for stay blank rather than being
+ * filled with text.
  */
 function runDraft(settings: GenerationSettings, assets: PhotoAsset[], label: string) {
   const st = useEditor.getState();
   st.run(label, (d) => {
-    const t = d.template ? bookTemplate(d.template) : undefined;
-    if (t && settings.stylePresetId === t.stylePresetId) {
-      const res = generateDraft(d, assets, { ...settings, targetPages: Math.max(4, settings.targetPages - TEMPLATE_EXTRA_PAGES), chapterOpeners: true });
-      const doc = finishTemplateBook(res.doc, t, assets, d);
-      useEditor.setState({ draftReport: { ...res.report, pages: doc.spreads.length * 2 - 2 } });
-      return doc;
+    const o = d.template ? currentOptions(d) : undefined;
+    const was = d.generation?.settings;
+    let base = d;
+    if (o) {
+      if (settings.stylePresetId !== d.style.presetId) base = applyTheme(applyStylePreset(d, settings.stylePresetId), o.themeId, o.tint);
+      base = { ...base, templateOptions: o, style: { ...base.style, captionMode: settings.includeCaptions ? 'date' : base.style.captionMode } };
     }
-    const res = generateDraft(d, assets, settings);
+    const res = draftBook(base, assets, {
+      ...settings, captionText: was?.captionText, frontPages: o?.frontPages ?? was?.frontPages, backPages: o?.backPages ?? was?.backPages, fillers: 'blank',
+    });
     useEditor.setState({ draftReport: res.report });
-    return { ...res.doc, template: undefined };
+    return res.doc;
   });
 }
 
@@ -31,7 +34,8 @@ function runDraft(settings: GenerationSettings, assets: PhotoAsset[], label: str
 export function generateFirstDraft(assets: PhotoAsset[]) {
   const st = useEditor.getState();
   if (!st.doc) return;
-  runDraft(defaultGenerationSettings(st.doc, assets.length), assets, 'Generate draft');
+  const settings = defaultGenerationSettings(st.doc, assets.length);
+  runDraft({ ...settings, targetPages: fitPageCount(st.doc, assets, settings.targetPages) }, assets, 'Generate draft');
   st.goToSpread(1);
 }
 
@@ -122,6 +126,12 @@ export function DraftPanel() {
 
       <div className="section-title">Style {settingsChanged && hasContent ? <span className="pending-tag">applies on Regenerate</span> : null}</div>
       <div className="style-cards compact">
+        {doc.style.mix && (
+          <button className={`style-card ${presetId === doc.style.presetId ? 'on' : ''}`} onClick={() => setPresetId(doc.style.presetId)} title="The mix of pages you picked in Templates › Customise">
+            <div className="style-swatch" style={{ background: doc.style.background, color: doc.style.textColor, fontFamily: `'${doc.style.textStyles.title.family}'` }}><span>Aa</span></div>
+            <strong>Your mix</strong>
+          </button>
+        )}
         {STYLE_PRESETS.map((p) => (
           <button key={p.id} className={`style-card ${presetId === p.id ? 'on' : ''}`} onClick={() => setPresetId(p.id)} title={p.description}>
             <div className="style-swatch" style={{ background: p.style.background, color: p.style.textColor, fontFamily: `'${typePack(p.typePack).roles.title.family}'` }}>

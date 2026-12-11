@@ -2,9 +2,11 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { existsSync, statSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
-import { API_VERSION, SCHEMA_VERSION, UnknownSizeError, createBook, createPoster, posterSize, migrateDocument, type BookDocument, type PhotoAnalysis, type PhotoAsset } from '../core';
+import { API_VERSION, SCHEMA_VERSION, UnknownSizeError, createBook, createPoster, posterSize, migrateDocument, type BookDocument, type PhotoAnalysis, type PhotoAsset, cleanOptions, newId, type ImageElement, type SavedPhoto, type SavedTemplate } from '../core';
 import { Store, projectDuplicates, toPhotoAsset, type AssetRow } from './db';
 import { Importer, isInside, resolveFolder, scanFolder } from './importer';
+import { listTemplates, saveTemplates } from './templates';
+import { deleteSavedPhoto, listSavedPhotos, saveEditedPhoto, savedPath, savedPhoto, savedThumb } from './savedPhotos';
 import { createShelf, folderName, listShelf, setShelfRoot, shelfPreview, shelfRoot } from './shelf';
 import { textOutline } from './textOutline';
 import { listPlaces, placeOutline, suggestPlaces } from './places';
@@ -295,6 +297,76 @@ export function createApp(dataDir: string, opts: { staticDir?: string; devWebUrl
     const inUse = assetIdsInUse(doc);
     if (Array.isArray(req.body?.inUse)) for (const id of req.body.inUse) if (typeof id === 'string') inUse.add(id);
     res.status(202).json({ job: importer.sync(P(req).id, folders, inUse) });
+  }));
+
+  // ---- templates of your own (shared by every book)
+  app.get('/api/templates', (_req, res) => res.json(listTemplates(store)));
+  app.post('/api/templates', wrap((req, res) => {
+    const { id, name, options } = req.body ?? {};
+    if (typeof name !== 'string' || !name.trim()) throw new HttpError(400, 'Give the template a name');
+    if (!options || typeof options !== 'object' || Array.isArray(options)) throw new HttpError(400, 'Nothing to save');
+    const list = listTemplates(store);
+    if (id !== undefined && !list.some((t) => t.id === id)) throw new HttpError(404, 'That template was deleted');
+    const label = name.trim().slice(0, 80);
+    const saved: SavedTemplate = { id: id ?? newId(), name: label, options: cleanOptions({ ...options, name: label }) };
+    saveTemplates(store, id === undefined ? [...list, saved] : list.map((t) => (t.id === id ? saved : t)));
+    res.status(id === undefined ? 201 : 200).json(saved);
+  }));
+  app.delete('/api/templates/:id', wrap((req, res) => {
+    const list = listTemplates(store);
+    if (!list.some((t) => t.id === P(req).id)) throw new HttpError(404, 'Template not found');
+    saveTemplates(store, list.filter((t) => t.id !== P(req).id));
+    res.json({ ok: true });
+  }));
+
+  // ---- edited photos saved for any project
+  const SHAPE = ['id', 'file', 'name', 'widthPx', 'heightPx', 'bytes', 'cutout', 'from', 'savedAt'] as const;
+  const publicSaved = (p: SavedPhoto): SavedPhoto => Object.fromEntries(SHAPE.map((k) => [k, p[k]])) as unknown as SavedPhoto;
+  const requireSaved = (req: Request) => {
+    const p = savedPhoto(store, P(req).id);
+    if (!p) throw new HttpError(404, 'That saved photo is gone');
+    return p;
+  };
+  app.get('/api/saved-photos', (_req, res) => res.json(listSavedPhotos(store).map(publicSaved)));
+  /** Save a photo as it looks in its frame (crop, cut-out, mirroring and its own colour). */
+  app.post('/api/projects/:id/saved-photos', wrap(async (req, res) => {
+    const { doc } = requireProject(P(req).id);
+    const el = req.body?.element as ImageElement | undefined;
+    const sized = (['widthMm', 'heightMm', 'borderMm'] as const).every((k) => typeof el?.[k] === 'number' && Number.isFinite(el[k]));
+    if (el?.type !== 'image' || !sized || !(el.widthMm > 0) || !(el.heightMm > 0) || !el.crop || typeof el.assetId !== 'string') throw new HttpError(400, 'Choose a photo to save');
+    const source = exportAssets(P(req).id).get(el.assetId);
+    if (!source) throw new HttpError(400, 'The original of this photo can’t be found, so it can’t be saved');
+    try {
+      res.status(201).json(publicSaved(await saveEditedPhoto(store, el, source, doc.title)));
+    } catch (e) {
+      throw new HttpError(422, e instanceof Error ? e.message : String(e));
+    }
+  }));
+  app.get('/api/saved-photos/:id/thumb', wrap(async (req, res) => {
+    res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
+    res.sendFile(await savedThumb(store, requireSaved(req)));
+  }));
+  app.get('/api/saved-photos/:id/file', wrap((req, res) => {
+    const p = requireSaved(req);
+    res.download(savedPath(store, p), p.file);
+  }));
+  app.delete('/api/saved-photos/:id', wrap((req, res) => {
+    if (!deleteSavedPhoto(store, P(req).id)) throw new HttpError(404, 'That saved photo is gone');
+    res.json({ ok: true });
+  }));
+  /** Add a saved photo to this project's library; answers with the photo. */
+  app.post('/api/projects/:projectId/saved-photos/:id/use', wrap(async (req, res) => {
+    const { projectId } = P(req);
+    requireProject(projectId);
+    const p = requireSaved(req);
+    const path = savedPath(store, p);
+    const job = await importer.wait(importer.startFiles(projectId, [path]).id);
+    const row = store.assetByPath(path);
+    // The same picture may already be here from another file: use that one.
+    const id = row && store.inProject(projectId, row.id) ? row.id : store.projectAssetsWithHash(projectId, await hashFile(path))[0]?.id;
+    if (!id) throw new HttpError(500, job.errors[0]?.error ?? 'Couldn’t add the photo');
+    if (p.capturedAt) store.setCapturedAt(id, p.capturedAt);
+    res.json(projectAssets(projectId).find((a) => a.id === id));
   }));
 
   // ---- the shelf (a shared folder of ready-sorted photos, offered to every book)

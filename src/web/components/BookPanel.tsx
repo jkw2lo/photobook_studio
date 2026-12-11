@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
-  PRINTERS, nearestWeight, weightName, SIZE_PRESETS, STYLE_PRESETS, applyPrinter, applyStylePreset, binding, fontFamily, pageCountOf,
+  PRINTERS, SIZE_PRESETS, STYLE_PRESETS, applyPrinter, applyStylePreset, binding, pageCountOf,
   printer, setTitle, updateSettings, updateStyle, type BindingId, type BleedMode,
 } from '../../core';
 import { api } from '../api';
@@ -43,6 +43,7 @@ export function BookStyleSettings() {
       <label className="field">
         <span>Preset</span>
         <select value={style.presetId} onChange={(e) => run('Change style', (d) => applyStylePreset(d, e.target.value))}>
+          {style.mix && <option value={style.presetId}>Your mix</option>}
           {STYLE_PRESETS.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
         </select>
       </label>

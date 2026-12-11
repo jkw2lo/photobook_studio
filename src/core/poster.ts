@@ -1,3 +1,4 @@
+import { keepPhotoEdits } from './photoEdits';
 import type { BookDocument, CollageSettings, CollageSource, Element, ImageElement, PhotoAsset, Rect } from './model';
 import { SCHEMA_VERSION } from './model';
 import { blankSpread, defaultSettings } from './book';
@@ -214,12 +215,11 @@ export function layoutPoster(
   // Photos marked "keep crop" get their crop, fit, border and cut-out shape back in the new frame;
   // "keep rotation" keeps their tilt. Either way they keep their identity.
   const kept = new Map(sheetImages(doc).filter((e) => isKept(e) && !isPinned(e) && e.assetId).map((e) => [e.assetId!, e]));
-  // A photo's own colour adjustments follow the photo into its new frame.
-  const adjusted = new Map(sheetImages(doc).filter((e) => e.adjust && e.assetId).map((e) => [e.assetId!, e.adjust!]));
-  const restored = elements.map((e) => {
+  // A photo's own colour adjustments and mirroring follow the photo into its new frame.
+  const restored = keepPhotoEdits(sheetImages(doc), elements).map((e) => {
     if (e.type !== 'image') return e;
     // Collage-wide photo shape (circles, hearts…) unless the photo keeps its own look.
-    const base: ImageElement = e.assetId && adjusted.has(e.assetId) ? { ...e, adjust: adjusted.get(e.assetId) } : e;
+    const base: ImageElement = e;
     const shaped: ImageElement = settings.frameShape ? { ...base, mask: { kind: 'shape', shape: settings.frameShape }, borderMm: 0 } : base;
     const k = e.assetId ? kept.get(e.assetId) : undefined;
     if (!k) return shaped;

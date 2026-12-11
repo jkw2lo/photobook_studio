@@ -3,7 +3,7 @@ import { NO_GRADE, backgroundBox, isNeutralGrade, posterGeometry, scaleBackgroun
 import { thumbUrl } from '../api';
 import { useEditor } from '../store';
 import { ASSET_MIME } from './Canvas';
-import { GradeSliders, InvertButton } from './DesignPanel';
+import { GradeSliders, InvertButton } from './GradePanel';
 import { Icon } from './Icon';
 
 /**

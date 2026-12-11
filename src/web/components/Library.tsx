@@ -1,15 +1,15 @@
 import { memo, useMemo, useState } from 'react';
-import { chronological, groupSimilar, type BookDocument, type ImageElement, type PhotoAsset } from '../../core';
-import { api, thumbUrl, type LinkedFolder } from '../api';
+import { chronological, groupSimilar, type BookDocument, type ImageElement, type PhotoAsset, type SavedPhoto } from '../../core';
+import { api, savedFileUrl, savedThumbUrl, thumbUrl, type LinkedFolder } from '../api';
 import { useEditor } from '../store';
-import { ASSET_MIME } from './Canvas';
+import { ASSET_MIME, SAVED_MIME } from './Canvas';
 import { FolderPicker } from './FolderPicker';
 import { Icon } from './Icon';
 import { CleanupDialog } from './CleanupDialog';
 import { Modal } from './Modal';
 import { Shelf, tildePath } from './Shelf';
 
-type Filter = 'all' | 'unused' | 'favorites' | 'hidden' | 'issues' | `link:${string}`;
+type Filter = 'all' | 'unused' | 'favorites' | 'hidden' | 'issues' | 'saved' | `link:${string}`;
 
 export function Library() {
   const assets = useEditor((s) => s.assets);
@@ -24,6 +24,7 @@ export function Library() {
   const [removing, setRemoving] = useState(false);
   const syncing = useEditor((s) => s.syncing);
   const previewId = useEditor((s) => s.previewAssetId);
+  const saved = useEditor((s) => s.savedPhotos);
 
   const usage = useMemo(() => parseUsage(usageKey), [usageKey]);
 
@@ -102,6 +103,11 @@ export function Library() {
             {f === 'favorites' ? '★' : f[0].toUpperCase() + f.slice(1)} <span className="chip-count">{counts[f]}</span>
           </button>
         ))}
+        {(saved.length > 0 || filter === 'saved') && (
+          <button className={`chip ${filter === 'saved' ? 'chip-on' : ''}`} title="Photos you edited and saved, in any project" onClick={() => setFilter('saved')}>
+            Saved edits <span className="chip-count">{saved.length}</span>
+          </button>
+        )}
       </div>
       {links.length > 0 && (
         <div className="filters filters-links">
@@ -134,7 +140,7 @@ export function Library() {
           </div>
         </div>
       )}
-      {assets.length > 0 && (
+      {assets.length > 0 && filter !== 'saved' && (
         <div className="library-actions">
           <span className="muted small">{visible.length} shown</span>
           <button className="link small danger" disabled={!removeIds.length || !!running} onClick={() => setRemoving(true)} title={filter === 'all' ? 'Take every photo out of this library' : 'Take these photos out of this library'}>
@@ -142,7 +148,9 @@ export function Library() {
           </button>
         </div>
       )}
-      {assets.length === 0 && !running ? (
+      {filter === 'saved' ? (
+        <SavedPhotos />
+      ) : assets.length === 0 && !running ? (
         <div className="empty">
           <p>No photos yet.</p>
           <p className="muted">Link a folder from the Shelf above, or import any folder. Originals stay where they are; only thumbnails are created, on this computer.</p>
@@ -319,6 +327,62 @@ function RemoveDialog({ ids, usage, scope, folders, onClose, onDone }: {
 function formatTaken(iso: string): string {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+/** Edited photos saved from any project: add one to this library, or drag it straight onto a page. */
+function SavedPhotos() {
+  const saved = useEditor((s) => s.savedPhotos);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [asking, setAsking] = useState<string | null>(null);
+  const add = async (p: SavedPhoto) => {
+    setBusy(p.id);
+    const st = useEditor.getState();
+    const asset = await st.useSaved(p.id);
+    setBusy(null);
+    if (!asset) return;
+    useEditor.setState({ previewAssetId: asset.id });
+    st.toast('success', `Added “${p.name}” to this project’s photos.`);
+  };
+  const remove = async (p: SavedPhoto) => {
+    setAsking(null);
+    const st = useEditor.getState();
+    try {
+      await api.deleteSavedPhoto(p.id);
+    } catch (e) {
+      st.toast('error', e instanceof Error ? e.message : String(e));
+    }
+    await st.refreshSaved();
+  };
+  if (!saved.length) return <div className="empty"><p className="muted">Nothing saved yet. Edit a photo on a page, then right-click it and choose Save edited photo.</p></div>;
+  return (
+    <div className="saved-list">
+      <p className="muted small">Drag one onto a page, or add it to this project’s photos.</p>
+      {saved.map((p) => (
+        <div key={p.id} className="saved-photo" draggable onDragStart={(e) => {
+          e.dataTransfer.setData(SAVED_MIME, p.id);
+          e.dataTransfer.effectAllowed = 'copy';
+        }}>
+          <div className={`saved-thumb ${p.cutout ? 'checker' : ''}`}><img src={savedThumbUrl(p.id)} alt={p.name} loading="lazy" draggable={false} /></div>
+          <div className="saved-meta">
+            <strong className="ellipsis small" title={p.name}>{p.name}</strong>
+            <span className="muted small ellipsis">{p.widthPx} × {p.heightPx} · from {p.from || 'Untitled'}</span>
+            {asking === p.id ? (
+              <div className="row">
+                <button className="link small danger" onClick={() => void remove(p)}>Delete</button>
+                <button className="link small" onClick={() => setAsking(null)}>Keep</button>
+              </div>
+            ) : (
+              <div className="row">
+                <button className="link small" disabled={busy === p.id} onClick={() => void add(p)}>{busy === p.id ? 'Adding…' : 'Add'}</button>
+                <a className="link small" href={savedFileUrl(p.id)} download={p.file}>Download</a>
+                <button className="icon-btn" title="Delete from saved edits" aria-label={`Delete ${p.name}`} onClick={() => setAsking(p.id)}><Icon name="trash" size={13} /></button>
+              </div>
+            )}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
 }
 
 const Tile = memo(function Tile({ asset, used, similar, previewed }: { asset: PhotoAsset; used: number; similar: number; previewed: boolean }) {

@@ -51,7 +51,6 @@ export function outlineBands(poly: Pt[], box: Rect, count: number, gap: number, 
   const out: Rect[] = [];
   for (let k = 0; k < n; k++) {
     const y0 = box.y + k * (bandH + gap);
-    const y1 = y0 + bandH;
     const samples = [0.02, 0.25, 0.5, 0.75, 0.98].map((t) => scanline(poly, y0 + t * bandH));
     // Pieces are the runs at the band's middle, widened by the runs they overlap above and below.
     for (const [a0, a1] of samples[2].length ? samples[2] : samples.flat()) {

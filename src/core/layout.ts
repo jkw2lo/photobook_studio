@@ -118,6 +118,9 @@ export interface CaptionSource {
   title?: string;
   subtitle?: string;
   heading?: string;
+  /** A paragraph, and the small line above it. */
+  body?: string;
+  label?: string;
 }
 
 /** Build the elements of one page from a template. */
@@ -140,7 +143,7 @@ export function layoutPage(
       elements.push(makeImageElement(doc, asset, r.rect, r.rotationDeg, r.slot.box === 'bleed'));
     } else {
       const role = r.slot.role ?? 'body';
-      const value = role === 'caption' ? text.caption : role === 'title' ? text.title : role === 'heading' ? text.heading : text.subtitle;
+      const value = role === 'caption' ? text.caption : role === 'title' ? text.title : role === 'heading' ? text.heading : role === 'body' ? text.body : role === 'label' ? text.label : text.subtitle;
       if (!value) continue; // empty text slots are omitted rather than shown as placeholder text
       elements.push(makeTextElement(doc, role, value, r.rect, { align: r.slot.align, rotationDeg: r.rotationDeg }));
     }
@@ -163,7 +166,8 @@ export function chooseTemplate(
   explore = 0.5,
 ): LayoutTemplate {
   let candidates = pageTemplatesFor(photos.length).filter((t) => (preset.templateWeights[t.id] ?? 0) > 0);
-  if (!candidates.length) candidates = pageTemplatesFor(photos.length);
+  // Layouts with a paragraph are only used when asked for: there may be no words for it.
+  if (!candidates.length) candidates = pageTemplatesFor(photos.length).filter((t) => !t.slots.some((s) => s.role === 'body'));
   if (!candidates.length) throw new Error(`No template holds ${photos.length} photos`);
   let best = candidates[0];
   let bestScore = -Infinity;

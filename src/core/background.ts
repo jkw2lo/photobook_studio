@@ -1,6 +1,7 @@
-import { produce } from 'immer';
+import { current, produce } from 'immer';
 import type { BackgroundImage, BookDocument, ImageElement, PhotoAsset, Rect, Spread } from './model';
-import { defaultCrop, imagePlacement, panCrop, zoomCropAt } from './geometry';
+import { defaultCrop, imagePlacement, panCrop, photoSize, tiltedSize, zoomCropAt } from './geometry';
+import { mirrorCrop } from './photoEdits';
 import { findSurface } from './surface';
 
 // Background images: one photo behind everything on a surface (a poster sheet, a cover, a spread),
@@ -17,7 +18,8 @@ export function backgroundBox(bg: BackgroundImage, g: Geom, asset: Pick<PhotoAss
   const area = backgroundArea(g);
   if (bg.box) return bg.box;
   if (!asset) return area;
-  const p = imagePlacement(area, { w: asset.widthPx, h: asset.heightPx }, { cx: 0.5, cy: 0.5, zoom: 1 }, 'contain');
+  // A levelled photo takes the room it needs once turned.
+  const p = imagePlacement(area, tiltedSize(photoSize(asset, bg), bg.tiltDeg ?? 0), { cx: 0.5, cy: 0.5, zoom: 1 }, 'contain');
   return { x: area.x + p.x, y: area.y + p.y, w: p.w, h: p.h };
 }
 
@@ -45,6 +47,10 @@ export function backgroundFrame(surface: Pick<Spread, 'id' | 'backgroundImage'>,
     borderColor: '#ffffff',
     opacity: bg.opacity,
     adjust: bg.adjust,
+    flipX: bg.flipX,
+    flipY: bg.flipY,
+    turn: bg.turn,
+    tiltDeg: bg.tiltDeg,
   };
 }
 
@@ -54,7 +60,7 @@ export function moveBackground(bg: BackgroundImage, g: Geom, asset: Pick<PhotoAs
     const b = backgroundBox(bg, g, asset);
     return { box: { ...b, x: b.x + dx, y: b.y + dy } };
   }
-  return { crop: panCrop(backgroundArea(g), { w: asset.widthPx, h: asset.heightPx }, bg.crop, 'cover', dx, dy) };
+  return { crop: panCrop(backgroundArea(g), photoSize(asset, bg), bg.crop, 'cover', dx, dy, bg.tiltDeg) };
 }
 
 /**
@@ -69,7 +75,7 @@ export function scaleBackground(bg: BackgroundImage, g: Geom, asset: Pick<PhotoA
     const k = Math.max(0.1, Math.min(4, (b.w * factor) / fitted.w)) * (fitted.w / b.w);
     return { box: { x: at.x - (at.x - b.x) * k, y: at.y - (at.y - b.y) * k, w: b.w * k, h: b.h * k } };
   }
-  return { crop: zoomCropAt(area, { w: asset.widthPx, h: asset.heightPx }, bg.crop, 'cover', factor, { x: at.x - area.x, y: at.y - area.y }) };
+  return { crop: zoomCropAt(area, photoSize(asset, bg), bg.crop, 'cover', factor, { x: at.x - area.x, y: at.y - area.y }, undefined, bg.tiltDeg) };
 }
 
 function withSurface(doc: BookDocument, surfaceId: string, fn: (s: Spread) => void): BookDocument {
@@ -105,6 +111,15 @@ export function updateBackgroundImage(doc: BookDocument, surfaceId: string, patc
 export function useAsBackground(doc: BookDocument, surfaceId: string, elementId: string, asset: PhotoAsset): BookDocument {
   const next = setBackgroundImage(doc, surfaceId, asset);
   return withSurface(next, surfaceId, (s) => {
+    const from = s.elements.find((e) => e.id === elementId);
+    if (from?.type === 'image' && s.backgroundImage) {
+      if (from.flipX) s.backgroundImage.flipX = true;
+      if (from.flipY) s.backgroundImage.flipY = true;
+      if (from.turn) s.backgroundImage.turn = from.turn;
+      if (from.tiltDeg) s.backgroundImage.tiltDeg = from.tiltDeg;
+      if (from.adjust) s.backgroundImage.adjust = current(from).adjust;
+      s.backgroundImage.crop = mirrorCrop(s.backgroundImage.crop, from);
+    }
     s.elements = s.elements.filter((e) => e.id !== elementId);
   });
 }

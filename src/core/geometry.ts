@@ -23,13 +23,63 @@ export function innerBox(el: Pick<ImageElement, 'widthMm' | 'heightMm' | 'border
  * contain: baseline scale fits the whole image in the box; zoom ≥ 1 enlarges. Centred while smaller.
  * (cx, cy) is the normalized source point placed at the box centre, clamped so no gap appears.
  */
-export function imagePlacement(box: Size, img: Size, crop: Crop, fit: FitMode): Rect {
+export function imagePlacement(box: Size, img: Size, crop: Crop, fit: FitMode, tiltDeg = 0): Rect {
   const zoom = Math.max(1, crop.zoom || 1);
-  const base = fit === 'cover' ? Math.max(box.w / img.w, box.h / img.h) : Math.min(box.w / img.w, box.h / img.h);
+  // A levelled photo: lay it out upright in the box as *it* sees it (the box turned the other way,
+  // so a bigger one), then turn the result by `tiltDeg` about the box's centre. The photo always
+  // reaches the box's corners, however far it is turned.
+  const v = tiltedSize(box, tiltDeg);
+  const around = tiltedSize(img, tiltDeg);
+  const base = fit === 'cover' ? Math.max(v.w / img.w, v.h / img.h) : Math.min(box.w / around.w, box.h / around.h);
   const s = base * zoom;
   const w = img.w * s;
   const h = img.h * s;
-  return { x: placeAxis(box.w, w, crop.cx), y: placeAxis(box.h, h, crop.cy), w, h };
+  return { x: placeAxis(v.w, w, crop.cx) + (box.w - v.w) / 2, y: placeAxis(v.h, h, crop.cy) + (box.h - v.h) / 2, w, h };
+}
+
+/** Size of the upright box around a size turned by `deg`. */
+export function tiltedSize(s: Size, deg: number): Size {
+  if (!deg) return s;
+  const c = Math.abs(Math.cos((deg * Math.PI) / 180));
+  const n = Math.abs(Math.sin((deg * Math.PI) / 180));
+  return { w: s.w * c + s.h * n, h: s.w * n + s.h * c };
+}
+
+/** A vector (or a point about `o`) turned by `deg`, clockwise as on the page. */
+export function turnPoint(p: { x: number; y: number }, deg: number, o = { x: 0, y: 0 }): { x: number; y: number } {
+  if (!deg) return p;
+  const c = Math.cos((deg * Math.PI) / 180);
+  const n = Math.sin((deg * Math.PI) / 180);
+  const dx = p.x - o.x;
+  const dy = p.y - o.y;
+  return { x: o.x + dx * c - dy * n, y: o.y + dx * n + dy * c };
+}
+
+type Posed = Pick<ImageElement, 'turn' | 'tiltDeg' | 'flipX' | 'flipY'>;
+
+/** A photo's size as shown in its frame: on its side when turned a quarter. */
+export function photoSize(asset: Pick<PhotoAsset, 'widthPx' | 'heightPx'>, el: Pick<ImageElement, 'turn'> = {}): Size {
+  return (el.turn ?? 0) % 2 ? { w: asset.heightPx, h: asset.widthPx } : { w: asset.widthPx, h: asset.heightPx };
+}
+
+/**
+ * How to draw the original picture so it lands where a placement says: its own size (before
+ * turning), where its centre goes (box-local mm), and how it is turned and mirrored about that
+ * centre. Mirroring comes first, then the turn — as in CSS `rotate() scale()`.
+ */
+export function photoPose(box: Size, placement: Rect, el: Posed) {
+  const quarter = ((el.turn ?? 0) % 4) * 90;
+  const side = quarter % 180 !== 0;
+  const centre = turnPoint({ x: placement.x + placement.w / 2, y: placement.y + placement.h / 2 }, el.tiltDeg ?? 0, { x: box.w / 2, y: box.h / 2 });
+  return {
+    w: side ? placement.h : placement.w,
+    h: side ? placement.w : placement.h,
+    cx: centre.x,
+    cy: centre.y,
+    rotateDeg: quarter + (el.tiltDeg ?? 0),
+    scaleX: el.flipX ? -1 : 1,
+    scaleY: el.flipY ? -1 : 1,
+  };
 }
 
 function placeAxis(boxLen: number, imgLen: number, c: number): number {
@@ -71,19 +121,33 @@ export function visibleRegion(box: Size, placement: Rect): VisibleRegion | null 
   };
 }
 
+/**
+ * Where a frame's photo goes. `placement` is upright: a levelled photo is then turned by its
+ * `tiltDeg` about the box's centre (photoPose does that sum). `visible` is null when nothing
+ * shows; for a levelled photo its `src` is everything the box could show.
+ */
 export function elementPlacement(el: ImageElement, asset: Pick<PhotoAsset, 'widthPx' | 'heightPx'>) {
   const box = innerBox(el);
-  const placement = imagePlacement(box, { w: asset.widthPx, h: asset.heightPx }, el.crop, el.fit);
-  return { box, placement, visible: visibleRegion(box, placement) };
+  const tilt = el.tiltDeg ?? 0;
+  const placement = imagePlacement(box, photoSize(asset, el), el.crop, el.fit, tilt);
+  if (!tilt) return { box, placement, visible: visibleRegion(box, placement) };
+  // Seen from the photo: the box's bounds, and the part of the photo in them.
+  const v = tiltedSize(box, tilt);
+  const o = { x: (box.w - v.w) / 2, y: (box.h - v.h) / 2 };
+  const seen = visibleRegion(v, { ...placement, x: placement.x - o.x, y: placement.y - o.y });
+  if (!seen) return { box, placement, visible: null };
+  // On the page: the bounds of that part once turned, inside the box.
+  const c = turnPoint({ x: o.x + seen.dest.x + seen.dest.w / 2, y: o.y + seen.dest.y + seen.dest.h / 2 }, tilt, { x: box.w / 2, y: box.h / 2 });
+  const size = tiltedSize({ w: seen.dest.w, h: seen.dest.h }, tilt);
+  const x0 = Math.max(0, c.x - size.w / 2);
+  const y0 = Math.max(0, c.y - size.h / 2);
+  return { box, placement, visible: { src: seen.src, dest: { x: x0, y: y0, w: Math.min(box.w, c.x + size.w / 2) - x0, h: Math.min(box.h, c.y + size.h / 2) - y0 } } };
 }
 
 /** Pixels per inch the photo will print at, given its frame size and crop. */
 export function effectiveDpi(el: ImageElement, asset: Pick<PhotoAsset, 'widthPx' | 'heightPx'>): number {
-  const { visible } = elementPlacement(el, asset);
-  if (!visible) return 0;
-  const dpiX = (visible.src.w * asset.widthPx) / mmToInch(visible.dest.w);
-  const dpiY = (visible.src.h * asset.heightPx) / mmToInch(visible.dest.h);
-  return Math.min(dpiX, dpiY);
+  const { placement, visible } = elementPlacement(el, asset);
+  return visible ? photoSize(asset, el).w / mmToInch(placement.w) : 0;
 }
 
 /** Default crop: centred on the photo's saliency point, softened toward the middle. */
@@ -148,9 +212,10 @@ export function pointInElement(el: Element, px: number, py: number): boolean {
  * fixed on screen — like pinch-zooming a photo in place. Result is clamped so cover crops never
  * show a gap.
  */
-export function zoomCropAt(box: Size, img: Size, crop: Crop, fit: FitMode, factor: number, at: { x: number; y: number }, maxZoom = 5): Crop {
+export function zoomCropAt(box: Size, img: Size, crop: Crop, fit: FitMode, factor: number, at: { x: number; y: number }, maxZoom = 5, tiltDeg = 0): Crop {
   const zoom = clamp((crop.zoom || 1) * factor, 1, maxZoom);
-  const p = imagePlacement(box, img, crop, fit);
+  at = turnPoint(at, -tiltDeg, { x: box.w / 2, y: box.h / 2 });
+  const p = imagePlacement(box, img, crop, fit, tiltDeg);
   const u = (at.x - p.x) / p.w;
   const v = (at.y - p.y) / p.h;
   const k = zoom / (crop.zoom || 1);
@@ -158,14 +223,15 @@ export function zoomCropAt(box: Size, img: Size, crop: Crop, fit: FitMode, facto
   const h = p.h * k;
   const nx = at.x - u * w;
   const ny = at.y - v * h;
-  const next = imagePlacement(box, img, { cx: (box.w / 2 - nx) / w, cy: (box.h / 2 - ny) / h, zoom }, fit);
+  const next = imagePlacement(box, img, { cx: (box.w / 2 - nx) / w, cy: (box.h / 2 - ny) / h, zoom }, fit, tiltDeg);
   return cropFromPlacement(box, next, zoom);
 }
 
 /** Move a frame's photo by (dx, dy) mm inside its frame, clamped. */
-export function panCrop(box: Size, img: Size, crop: Crop, fit: FitMode, dx: number, dy: number): Crop {
-  const p = imagePlacement(box, img, crop, fit);
-  const moved = imagePlacement(box, img, { ...crop, cx: (box.w / 2 - (p.x + dx)) / p.w, cy: (box.h / 2 - (p.y + dy)) / p.h }, fit);
+export function panCrop(box: Size, img: Size, crop: Crop, fit: FitMode, dx: number, dy: number, tiltDeg = 0): Crop {
+  const d = turnPoint({ x: dx, y: dy }, -tiltDeg);
+  const p = imagePlacement(box, img, crop, fit, tiltDeg);
+  const moved = imagePlacement(box, img, { ...crop, cx: (box.w / 2 - (p.x + d.x)) / p.w, cy: (box.h / 2 - (p.y + d.y)) / p.h }, fit, tiltDeg);
   return cropFromPlacement(box, moved, crop.zoom || 1);
 }
 
@@ -200,6 +266,48 @@ function cropAxis(len: number, lo: number, hi: number, moveLo: boolean, moveHi: 
   return { want: b - a, max: 2 * Math.min(c - lo, hi - c), place: (s: number) => [c - s / 2, c + s / 2] as const };
 }
 
+interface Edges {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+/**
+ * For a photo turned in its frame: the crop box nearest `want` that stays inside the photo, on the
+ * way from `from` (the box as it is). Edges are frame-local mm; `p` is the photo's upright
+ * placement in the inner box.
+ */
+function withinTilted(want: Edges, from: Edges, p: Rect, box: Rect, tilt: number): Edges {
+  const b = box.x;
+  const pivot = { x: box.w / 2, y: box.h / 2 };
+  const inside = (e: Edges) => [[e.x0 + b, e.y0 + b], [e.x1 - b, e.y0 + b], [e.x1 - b, e.y1 - b], [e.x0 + b, e.y1 - b]].every(([x, y]) => {
+    const q = turnPoint({ x: x - b, y: y - b }, -tilt, pivot);
+    return q.x >= p.x - 1e-6 && q.x <= p.x + p.w + 1e-6 && q.y >= p.y - 1e-6 && q.y <= p.y + p.h + 1e-6;
+  });
+  const between = (a: Edges, z: Edges, t: number): Edges => ({ x0: a.x0 + (z.x0 - a.x0) * t, y0: a.y0 + (z.y0 - a.y0) * t, x1: a.x1 + (z.x1 - a.x1) * t, y1: a.y1 + (z.y1 - a.y1) * t });
+  const furthest = (a: Edges, z: Edges): Edges => {
+    if (inside(z)) return z;
+    let [lo, hi] = [0, 1];
+    for (let i = 0; i < 30; i++) {
+      const t = (lo + hi) / 2;
+      if (inside(between(a, z, t))) lo = t;
+      else hi = t;
+    }
+    return between(a, z, lo);
+  };
+  let start = from;
+  if (!inside(from)) {
+    // Shown whole, with gaps at the corners: begin from the same shape about the photo's middle.
+    const c = turnPoint({ x: p.x + p.w / 2, y: p.y + p.h / 2 }, tilt, pivot);
+    const k = 0.02;
+    const hw = ((from.x1 - from.x0 - 2 * b) / 2) * k + b;
+    const hh = ((from.y1 - from.y0 - 2 * b) / 2) * k + b;
+    start = furthest({ x0: c.x + b - hw, x1: c.x + b + hw, y0: c.y + b - hh, y1: c.y + b + hh }, from);
+  }
+  return furthest(start, want);
+}
+
 /**
  * The crop tool's box: move a frame's edges (`handle` dragged by dx, dy in the frame's own mm) while
  * its photo stays exactly where it is on the page. The box stays inside the photo, so the photo
@@ -210,9 +318,12 @@ export function reframeCrop(el: ImageElement, img: Size, handle: CropHandle | nu
   const MIN = 5;
   const box = innerBox(el);
   const b = box.x;
-  const p = imagePlacement(box, img, el.crop, el.fit);
+  const tilt = el.tiltDeg ?? 0;
+  const p = imagePlacement(box, img, el.crop, el.fit, tilt);
   // Frame edges may go as far as the photo's edges (plus the border, which sits outside the photo).
-  const lim = { x0: p.x, y0: p.y, x1: p.x + p.w + 2 * b, y1: p.y + p.h + 2 * b };
+  // A levelled photo's edges run at an angle: it's fitted inside them afterwards (withinTilted).
+  const far = 1e5;
+  const lim = tilt ? { x0: -far, y0: -far, x1: far, y1: far } : { x0: p.x, y0: p.y, x1: p.x + p.w + 2 * b, y1: p.y + p.h + 2 * b };
   const h = handle ?? '';
   const ax = cropAxis(el.widthMm, lim.x0, lim.x1, h.includes('w'), h.includes('e'), dx);
   const ay = cropAxis(el.heightMm, lim.y0, lim.y1, h.includes('n'), h.includes('s'), dy);
@@ -235,14 +346,15 @@ export function reframeCrop(el: ImageElement, img: Size, handle: CropHandle | nu
     W = clamp(W, Math.min(MIN, ax.max), ax.max);
     H = clamp(H, Math.min(MIN, ay.max), ay.max);
   }
-  const [x0, x1] = ax.place(W);
-  const [y0, y1] = ay.place(H);
+  let [x0, x1] = ax.place(W);
+  let [y0, y1] = ay.place(H);
+  if (tilt) ({ x0, y0, x1, y1 } = withinTilted({ x0, y0, x1, y1 }, { x0: 0, y0: 0, x1: el.widthMm, y1: el.heightMm }, p, box, tilt));
   // Same photo scale and position; a new box around it.
-  const iw = x1 - x0 - 2 * b;
-  const ih = y1 - y0 - 2 * b;
+  const inner = tiltedSize({ w: x1 - x0 - 2 * b, h: y1 - y0 - 2 * b }, tilt);
   const scale = p.w / img.w;
-  const base = Math.max(iw / img.w, ih / img.h);
-  const crop: Crop = { cx: clamp((x0 + x1) / 2 - b - p.x, 0, p.w) / p.w, cy: clamp((y0 + y1) / 2 - b - p.y, 0, p.h) / p.h, zoom: Math.max(1, scale / base) };
+  const base = Math.max(inner.w / img.w, inner.h / img.h);
+  const mid = turnPoint({ x: (x0 + x1) / 2 - b, y: (y0 + y1) / 2 - b }, -tilt, { x: box.w / 2, y: box.h / 2 });
+  const crop: Crop = { cx: clamp(mid.x - p.x, 0, p.w) / p.w, cy: clamp(mid.y - p.y, 0, p.h) / p.h, zoom: Math.max(1, scale / base) };
   const rad = (el.rotationDeg * Math.PI) / 180;
   const ox = (x0 + x1) / 2 - el.widthMm / 2;
   const oy = (y0 + y1) / 2 - el.heightMm / 2;

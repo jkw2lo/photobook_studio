@@ -8,7 +8,6 @@ import { OpacitySlider } from './DesignPanel';
 // and its look.
 
 export function CalendarControls({ el, spreadId }: { el: CalendarElement; spreadId: string }) {
-  const doc = useEditor((s) => s.doc)!;
   const assets = useEditor((s) => s.assets);
   const { run } = useEditor.getState();
   /** Apply a change and resize the calendar's height to the weeks it now shows. */

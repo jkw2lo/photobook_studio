@@ -1,11 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { findSurface, useAsBackground } from '../../core';
-import { duplicate, group, remove, reorder, togglePin, toggleKeepCrop, toggleKeepRotation, toggleLock, ungroup } from '../elementActions';
+import { copyLook, duplicate, flip, group, levelPhoto, pasteLook, remove, reorder, togglePin, toggleKeepCrop, toggleKeepRotation, toggleLock, ungroup } from '../elementActions';
 import { selectedIds, useEditor, type Selection } from '../store';
 import { Icon } from './Icon';
+import { RADIAL_RADIUS, RadialMenu } from './RadialMenu';
+import { photoRing, photosRing } from './photoMenu';
 
 // Right-click menu for an element on the canvas: a row of quick action icons, then the same
-// actions (and a few more) with labels and shortcuts.
+// actions (and a few more) with labels and shortcuts. For photos a ring of edits (RadialMenu)
+// opens around the pointer too, with the list beside it.
 
 export interface MenuTarget {
   sel: Selection;
@@ -17,17 +20,36 @@ export function ContextMenu({ target, onClose, onEditText }: { target: MenuTarge
   const doc = useEditor((s) => s.doc)!;
   const el = useEditor((s) => (s.doc ? findSurface(s.doc, target.sel.spreadId)?.surface.elements.find((e) => e.id === target.sel.elementId) : undefined));
   const ref = useRef<HTMLDivElement>(null);
+  const root = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ left: target.x, top: target.y });
+  const [ringAt, setRingAt] = useState({ x: target.x, y: target.y });
+  const count = useEditor((s) => selectedIds(s).length);
+  // The ring is for photos: one, or several with nothing else among them.
+  const ring = useEditor((s) => {
+    if (!s.doc) return false;
+    const els = findSurface(s.doc, target.sel.spreadId)?.surface.elements ?? [];
+    const ids = selectedIds(s);
+    const chosen = ids.length > 1 ? els.filter((e) => ids.includes(e.id)) : els.filter((e) => e.id === target.sel.elementId);
+    return chosen.length > 0 && chosen.every((e) => e.type === 'image' && !!e.assetId);
+  });
 
-  // Keep the menu on screen.
+  // Keep it all on screen: the ring around the pointer (moved in from the edges), the list beside it.
   useLayoutEffect(() => {
     const r = ref.current?.getBoundingClientRect();
     if (!r) return;
-    setPos({ left: Math.min(target.x, window.innerWidth - r.width - 8), top: Math.min(target.y, window.innerHeight - r.height - 8) });
-  }, [target.x, target.y]);
+    const [W, H] = [window.innerWidth, window.innerHeight];
+    const within = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+    if (!ring) return setPos({ left: within(target.x, 8, W - r.width - 8), top: within(target.y, 8, H - r.height - 8) });
+    const R = RADIAL_RADIUS;
+    const x = within(target.x, R + 4, W - R - 4);
+    const y = within(target.y, R + 4, H - R - 4);
+    const toRight = x + R + 8 + r.width <= W - 8;
+    setRingAt({ x, y });
+    setPos({ left: toRight ? x + R + 8 : Math.max(8, x - R - 8 - r.width), top: within(y - r.height / 2, 8, H - r.height - 8) });
+  }, [target.x, target.y, ring]);
 
   useEffect(() => {
-    const close = (e: Event) => !ref.current?.contains(e.target as Node) && onClose();
+    const close = (e: Event) => !root.current?.contains(e.target as Node) && onClose();
     const esc = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     document.addEventListener('pointerdown', close, true);
     document.addEventListener('keydown', esc, true);
@@ -39,15 +61,17 @@ export function ContextMenu({ target, onClose, onEditText }: { target: MenuTarge
     };
   }, [onClose]);
 
-  const count = useEditor((s) => selectedIds(s).length);
   if (!el) return null;
   const { sel } = target;
+  const radial = ring && el.type === 'image' ? <RadialMenu x={ringAt.x} y={ringAt.y} items={count > 1 ? photosRing(sel) : photoRing(sel, el)} onClose={onClose} /> : null;
   if (count > 1) {
     const goMulti = (fn: () => void) => () => {
       fn();
       onClose();
     };
     return (
+      <div ref={root}>
+      {radial}
       <div className="ctx-menu" ref={ref} style={pos} role="menu" onContextMenu={(e) => e.preventDefault()}>
         <div className="ctx-title muted small">{count} items</div>
         {el.groupId ? <MenuItem icon="grid" label="Ungroup" hint="⇧⌘G" onClick={goMulti(() => ungroup(sel))} /> : <MenuItem icon="grid" label="Group" hint="⌘G" onClick={goMulti(() => group(sel))} />}
@@ -57,6 +81,7 @@ export function ContextMenu({ target, onClose, onEditText }: { target: MenuTarge
         <MenuItem icon="copy" label="Duplicate" hint="⌘D" onClick={goMulti(() => duplicate(sel))} />
         <MenuItem icon="lock" label="Lock / unlock" hint="L" onClick={goMulti(() => toggleLock(sel, el))} />
         <MenuItem icon="trash" label="Delete" hint="⌫" danger onClick={goMulti(() => remove(sel, el))} />
+      </div>
       </div>
     );
   }
@@ -83,6 +108,8 @@ export function ContextMenu({ target, onClose, onEditText }: { target: MenuTarge
   quick.push({ icon: 'trash', label: 'Delete (⌫)', disabled: el.locked, run: () => remove(sel, el) });
 
   return (
+    <div ref={root}>
+    {radial}
     <div className="ctx-menu" ref={ref} style={pos} role="menu" onContextMenu={(e) => e.preventDefault()}>
       <div className="ctx-quick">
         {quick.map((q) => (
@@ -102,6 +129,11 @@ export function ContextMenu({ target, onClose, onEditText }: { target: MenuTarge
       )}
       {photo && <MenuItem icon="crop" label="Adjust crop" hint="dbl-click" disabled={el.locked} onClick={go(() => setCrop(el.id))} />}
       {photo && <MenuItem icon="swap" label="Swap with…" disabled={el.locked} onClick={go(() => setSwapSource(sel))} />}
+      {photo && <MenuItem icon="flip-h" label="Mirror" disabled={el.locked} onClick={go(() => flip(sel, 'x'))} />}
+      {photo && <MenuItem icon="horizon" label="Level the horizon" disabled={el.locked} onClick={go(() => levelPhoto(sel, el))} />}
+      {photo && <MenuItem icon="copy" label="Copy look" hint="⌥⌘C" onClick={go(() => copyLook(sel))} />}
+      {photo && <MenuItem icon="paste" label="Paste look" hint="⌥⌘V" disabled={el.locked || !useEditor.getState().copiedLook} onClick={go(() => pasteLook(sel))} />}
+      {photo && <MenuItem icon="save" label="Save edited photo" onClick={go(() => void useEditor.getState().saveEdited(el))} />}
       {el.type === 'text' && <MenuItem icon="text" label="Edit text" hint="dbl-click" disabled={el.locked} onClick={go(() => onEditText(el.id))} />}
       <MenuItem icon="front" label="Bring to front" onClick={go(() => reorder(sel, 'front'))} />
       <MenuItem icon="down" label="Send to back" onClick={go(() => reorder(sel, 'back'))} />
@@ -109,6 +141,7 @@ export function ContextMenu({ target, onClose, onEditText }: { target: MenuTarge
       <MenuItem icon="copy" label="Duplicate" hint="⌘D" onClick={go(() => duplicate(sel))} />
       <MenuItem icon={el.locked ? 'unlock' : 'lock'} label={el.locked ? 'Unlock' : 'Lock'} hint="L" onClick={go(() => toggleLock(sel, el))} />
       <MenuItem icon="trash" label="Delete" hint="⌫" danger disabled={el.locked} onClick={go(() => remove(sel, el))} />
+    </div>
     </div>
   );
 }

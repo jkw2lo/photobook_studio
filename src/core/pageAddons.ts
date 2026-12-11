@@ -37,7 +37,10 @@ const T = (role: TextRole, text: string, x: number, y: number, w: number, h: num
 const S = (shape: string, x: number, y: number, w: number, h: number, extra: Partial<Extract<Item, { kind: 'shape' }>> = {}): Item => ({ kind: 'shape', shape, x, y, w, h, tone: 'muted', ...extra });
 const F = (x: number, y: number, w: number, h: number): Item => ({ kind: 'frame', x, y, w, h });
 
-const LOREM = 'Write a few lines here — where you were, who came along, what you will want to remember in twenty years.';
+/** Placeholder paragraph (preflight points it out while it is still there). */
+export const LOREM = 'Write a few lines here — where you were, who came along, what you will want to remember in twenty years.';
+
+export const DEFAULT_ACCENT = '#c0574f';
 
 export const PAGE_ADDONS: PageAddon[] = [
   // ---- front matter
@@ -271,7 +274,7 @@ export interface AddonContext {
 export function addonElements(doc: BookDocument, addon: PageAddon, side: PageSide, ctx: AddonContext = {}): Element[] {
   const c = pageContentRect(side, doc.settings, doc.style);
   const box = (i: { x: number; y: number; w: number; h: number }): Rect => ({ x: c.x + i.x * c.w, y: c.y + i.y * c.h, w: i.w * c.w, h: i.h * c.h });
-  const tone = (t: Tone = 'muted') => (t === 'text' ? doc.style.textColor : t === 'accent' ? '#c0574f' : mixColor(doc.style.textColor, doc.style.background, 0.55));
+  const tone = (t: Tone = 'muted') => (t === 'text' ? doc.style.textColor : t === 'accent' ? doc.style.accentColor ?? DEFAULT_ACCENT : mixColor(doc.style.textColor, doc.style.background, 0.55));
   const fill = (s: string) =>
     s
       .replace(/\{title\}/g, doc.title)

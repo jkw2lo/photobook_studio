@@ -14,6 +14,8 @@ export interface SlotDef {
   h: number;
   rotationDeg?: number;
   align?: 'left' | 'center' | 'right';
+  /** Keep `align` when the layout is mirrored (paragraphs read badly right-aligned). */
+  keepAlign?: boolean;
 }
 
 export interface LayoutTemplate {
@@ -51,6 +53,19 @@ export const TEMPLATES: LayoutTemplate[] = [
   {
     id: 'single-offset', name: 'Single, offset', scope: 'page', imageCount: 1, mirrorOnLeft: true,
     slots: [img(0.3, 0, 0.7, 0.74), txt('caption', 0.3, 0.8, 0.7, 0.06, { align: 'left' })],
+  },
+  // ---- photo and a paragraph
+  {
+    id: 'story-below', name: 'Photo over a story', scope: 'page', imageCount: 1,
+    slots: [img(0, 0, 1, 0.62), txt('label', 0, 0.67, 1, 0.04, { align: 'left' }), txt('body', 0, 0.72, 1, 0.28, { align: 'left' })],
+  },
+  {
+    id: 'story-beside', name: 'Photo beside a story', scope: 'page', imageCount: 1, mirrorOnLeft: true,
+    slots: [img(0, 0, 0.58, 1), txt('label', 0.64, 0.08, 0.36, 0.04, { align: 'left', keepAlign: true }), txt('body', 0.64, 0.14, 0.36, 0.8, { align: 'left', keepAlign: true })],
+  },
+  {
+    id: 'story-duo', name: 'Two photos over a story', scope: 'page', imageCount: 2,
+    slots: [img(0, 0, 0.5, 0.54), img(0.5, 0, 0.5, 0.54), txt('label', 0, 0.6, 1, 0.04, { align: 'left' }), txt('body', 0, 0.65, 1, 0.35, { align: 'left' })],
   },
   // ---- two
   { id: 'duo-columns', name: 'Two columns', scope: 'page', imageCount: 2, slots: [img(0, 0, 0.5, 1), img(0.5, 0, 0.5, 1)] },
@@ -183,7 +198,7 @@ export function resolveTemplate(t: LayoutTemplate, target: PageSide | 'spread', 
     const bottom = box.y + (slot.y + slot.h) * box.h - (applyGap && slot.y + slot.h < 1 - eps ? half : 0);
     const rot = slot.rotationDeg ?? 0;
     return {
-      slot: mirror && slot.align && slot.align !== 'center' ? { ...slot, align: slot.align === 'left' ? 'right' : 'left' } : slot,
+      slot: mirror && !slot.keepAlign && slot.align && slot.align !== 'center' ? { ...slot, align: slot.align === 'left' ? 'right' : 'left' } : slot,
       rect: { x: left, y: top, w: right - left, h: bottom - top },
       rotationDeg: mirror && rot ? -rot : rot,
     };

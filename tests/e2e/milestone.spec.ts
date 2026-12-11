@@ -11,8 +11,11 @@ test('import, draft, edit, reopen and export a book', async ({ page }) => {
   await page.getByRole('button', { name: 'Create' }).click();
   await expect(page.locator('.book-title')).toHaveText('E2E Trip');
 
-  // Import
-  await page.getByRole('button', { name: 'Choose a folder…' }).click();
+  // A new book opens in the guided setup. Photos first.
+  const setup = page.locator('.setup');
+  const next = (label: string) => setup.getByRole('button', { name: `Next: ${label}` }).click();
+  await expect(setup.getByRole('button', { name: 'Next: Style' })).toBeDisabled();
+  await setup.getByRole('button', { name: 'Add photos' }).click();
   const path = page.getByLabel('Folder path');
   await path.fill(FIXTURES);
   await path.press('Enter');
@@ -22,9 +25,27 @@ test('import, draft, edit, reopen and export a book', async ({ page }) => {
   await expect(page.getByText(/Imported 20 photos.*1 exact duplicate skipped/)).toBeVisible({ timeout: 60_000 });
   await expect(page.locator('.library .tile')).toHaveCount(20);
 
-  // Automatic draft
-  // Auto draft fills the book straight away; its controls are in the side panel, next to the pages.
-  await page.getByRole('button', { name: 'Generate first draft' }).click();
+  // Style, template, theme, words: each choice shows in a preview of the whole book.
+  await next('Style');
+  await expect(setup.locator('.choice')).toHaveCount(6);
+  await next('Template');
+  await setup.locator('.choice', { hasText: 'Film roll' }).click();
+  await expect(setup.locator('.setup-preview-head')).toContainText('Film roll');
+  await setup.locator('.choice', { hasText: 'Just photos' }).click();
+  await next('Theme');
+  await setup.locator('.choice', { hasText: 'Navy & gold' }).click();
+  await expect(setup.locator('.book-pages .page').nth(1)).toHaveCSS('background-color', 'rgb(22, 35, 61)');
+  await next('Words');
+  await setup.locator('.choice', { hasText: 'Tell the story' }).click();
+  await expect(setup.locator('.setup-preview-head')).toContainText('text pages');
+  await setup.locator('.choice', { hasText: 'Photos only' }).click();
+  await expect(setup.locator('.setup-preview-head')).not.toContainText('text pages');
+  await setup.getByRole('button', { name: 'Create my book' }).click();
+  await expect(setup).toHaveCount(0);
+
+  // Auto draft's controls are in the side panel, next to the pages.
+  const tab = (name: string) => page.locator('.inspector .binder-tabs').getByRole('tab', { name }).click();
+  await tab('Draft');
   await expect(page.locator('.auto-collage')).toContainText('24 pages');
   await expect(page.locator('.modal')).toHaveCount(0);
   // The whole book as the filmstrip shows it: photos and frame geometry on every spread.
@@ -83,6 +104,99 @@ test('import, draft, edit, reopen and export a book', async ({ page }) => {
   await expect(page.locator('.export-result').nth(1)).toContainText('Cover · Verified');
 });
 
+test('templates: preview, apply, take out text pages, switch and remove', async ({ page, request }) => {
+  const created = await request.post('/api/projects', { data: { title: 'E2E Templates', printerId: 'lulu', bindingId: 'hardcover', sizeId: 'lulu-sq85', pages: 30 } });
+  const { doc } = await created.json();
+  let job = await (await request.post(`/api/projects/${doc.id}/import`, { data: { folder: FIXTURES } })).json();
+  while (job.status !== 'done' && job.status !== 'failed') {
+    await new Promise((r) => setTimeout(r, 200));
+    job = await (await request.get(`/api/jobs/${job.id}`)).json();
+  }
+  await page.goto(`/#/book/${doc.id}`);
+  const setup = page.locator('.setup');
+  // With photos already in, setup starts at the style; it can be skipped.
+  await expect(setup).toContainText('How should photos be arranged?');
+  await setup.getByRole('button', { name: /Skip/ }).click();
+  await page.getByRole('button', { name: 'Generate first draft' }).click();
+  await page.locator('.inspector .binder-tabs').getByRole('tab', { name: 'Templates' }).click();
+  await page.getByRole('button', { name: 'Browse templates' }).click();
+  await setup.locator('.choice', { hasText: 'Travel journal' }).click();
+  await setup.getByRole('button', { name: /Words/ }).first().click();
+  await setup.locator('.choice', { hasText: 'Tell the story' }).click();
+  await setup.getByRole('button', { name: 'Use this template' }).click();
+
+  const list = page.locator('.inspector .text-page');
+  await expect(list.filter({ hasText: 'Contents' })).toHaveCount(1);
+  const before = await list.count();
+  await page.getByRole('button', { name: 'Remove Contents' }).click();
+  await expect(list).toHaveCount(before - 1);
+  await page.locator('.inspector').getByRole('button', { name: 'Remove all' }).click();
+  await expect(list).toHaveCount(0);
+
+  // Another template brings none of them back, and a theme changes in place.
+  await page.locator('.inspector').getByRole('button', { name: 'Change…' }).click();
+  await setup.locator('.choice', { hasText: 'Film roll' }).click();
+  await setup.getByRole('button', { name: 'Use this template' }).click();
+  await expect(page.locator('.current-template')).toContainText('Film roll');
+  await expect(list).toHaveCount(0);
+  await page.locator('.inspector').getByRole('button', { name: 'Forest' }).click();
+  await expect(page.locator('.canvas .page').first()).toHaveCSS('background-color', 'rgb(31, 46, 38)');
+  await expect(page.locator('.save')).toHaveText('Saved');
+
+  // It prints: sprocket holes and all.
+  await page.getByRole('button', { name: 'Export PDF' }).first().click();
+  await page.locator('.modal').getByRole('button', { name: 'Export PDFs' }).click();
+  await expect(page.locator('.export-result').first()).toContainText('Interior · Verified', { timeout: 60_000 });
+  await page.keyboard.press('Escape');
+
+  await page.locator('.current-template').getByRole('button', { name: 'Remove' }).click();
+  await expect(page.locator('.current-template')).toContainText('No template');
+  await expect(page.locator('.canvas .page').first()).not.toHaveCSS('background-color', 'rgb(31, 46, 38)');
+});
+
+test('build your own template: pick features, save it, use it in another book', async ({ page, request }) => {
+  const make = async (title: string) => {
+    const { doc } = await (await request.post('/api/projects', { data: { title, pages: 20 } })).json();
+    let job = await (await request.post(`/api/projects/${doc.id}/import`, { data: { folder: FIXTURES } })).json();
+    while (job.status !== 'done' && job.status !== 'failed') {
+      await new Promise((r) => setTimeout(r, 200));
+      job = await (await request.get(`/api/jobs/${job.id}`)).json();
+    }
+    return doc.id as string;
+  };
+  await page.goto(`/#/book/${await make('E2E Mix')}`);
+  const setup = page.locator('.setup');
+  const toTemplates = () => setup.getByRole('button', { name: 'Next: Template' }).click();
+  await toTemplates();
+  await setup.getByRole('button', { name: /Build your own/ }).click();
+  // Full-page photos and nothing else, with long writing: every page is one or the other.
+  for (const kind of ['Across two pages', 'One photo, white space', 'Two to a page', 'Three to a page']) {
+    await setup.getByRole('group', { name: kind }).getByRole('button', { name: 'Off' }).click();
+  }
+  await setup.getByRole('group', { name: 'Writing with photos' }).getByRole('button', { name: 'Long' }).click();
+  await expect(setup.locator('.book-pages')).toContainText('Tell the story of this photo');
+  await setup.getByRole('group', { name: 'Page extras' }).getByRole('button', { name: 'Thin frame' }).click();
+  await setup.getByLabel('Template name').fill('E2E favourite');
+  await setup.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByText('“E2E favourite” saved')).toBeVisible();
+  await setup.getByRole('button', { name: 'Finish now' }).click();
+  await page.locator('.inspector .binder-tabs').getByRole('tab', { name: 'Templates' }).click();
+  await expect(page.locator('.current-template')).toContainText('E2E favourite');
+  await expect(page.locator('.navigator')).toContainText('Tell the story of this photo');
+  await expect(page.locator('.save')).toHaveText('Saved');
+
+  // Another book can start from it…
+  await page.goto(`/#/book/${await make('E2E Mix 2')}`);
+  await expect(page.locator('.setup')).toContainText('How should photos be arranged?');
+  await toTemplates();
+  await setup.locator('.choice', { hasText: 'E2E favourite' }).click();
+  await expect(setup.locator('.book-pages')).toContainText('Tell the story of this photo');
+  // …and deleting it asks first.
+  await setup.getByRole('button', { name: 'Delete E2E favourite' }).click();
+  await setup.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(setup.locator('.choice', { hasText: 'E2E favourite' })).toHaveCount(0);
+});
+
 test('make a collage poster: import, auto collage, switch style, export', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('button', { name: /New book/ }).first().click();
@@ -98,8 +212,11 @@ test('make a collage poster: import, auto collage, switch style, export', async 
   await page.getByRole('button', { name: 'Import this folder' }).click();
   await expect(page.getByText(/Imported 20 photos|already in library/)).toBeVisible({ timeout: 60_000 });
 
-  // Auto collage fills the sheet immediately and its controls sit in the side panel, beside the result.
-  await page.getByRole('button', { name: 'Generate collage' }).click();
+  // The guided setup previews designs with these photos; afterwards the collage controls sit in the
+  // side panel, beside the result.
+  await page.getByRole('button', { name: 'Next: Design' }).click();
+  await expect(page.locator('.setup .choice', { hasText: 'Mosaic' }).first()).toHaveClass(/on/);
+  await page.getByRole('button', { name: 'Finish now' }).click();
   const frames = page.locator('.canvas .el-image');
   await expect.poll(() => frames.count()).toBeGreaterThan(10);
   await expect(page.locator('.modal')).toHaveCount(0);

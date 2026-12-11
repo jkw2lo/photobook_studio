@@ -1,4 +1,4 @@
-import type { BookDocument, PhotoAsset, PreflightIssue } from '../core';
+import type { BookDocument, BookTemplateOptions, ImageElement, PhotoAsset, PreflightIssue, SavedPhoto, SavedTemplate } from '../core';
 
 // Thin client for the local API (same origin; Vite proxies /api to 127.0.0.1 in development).
 
@@ -173,6 +173,13 @@ export const api = {
   removeAssets: (projectId: string, ids: string[], inUse: string[]) => call<{ removed: number; keptOnPages: number }>('POST', `/api/projects/${projectId}/assets/remove`, { ids, inUse }),
   shelf: (path?: string) => call<ShelfListing>('GET', `/api/shelf${path ? `?path=${encodeURIComponent(path)}` : ''}`),
   setShelfRoot: (root: string) => call<ShelfListing>('PUT', '/api/shelf', { root }),
+  templates: () => call<SavedTemplate[]>('GET', '/api/templates'),
+  saveTemplate: (t: { id?: string; name: string; options: BookTemplateOptions }) => call<SavedTemplate>('POST', '/api/templates', t),
+  deleteTemplate: (id: string) => call<{ ok: true }>('DELETE', `/api/templates/${id}`),
+  savedPhotos: () => call<SavedPhoto[]>('GET', '/api/saved-photos'),
+  savePhoto: (projectId: string, element: ImageElement) => call<SavedPhoto>('POST', `/api/projects/${projectId}/saved-photos`, { element }),
+  useSavedPhoto: (projectId: string, id: string) => call<PhotoAsset>('POST', `/api/projects/${projectId}/saved-photos/${id}/use`),
+  deleteSavedPhoto: (id: string) => call<{ ok: true }>('DELETE', `/api/saved-photos/${id}`),
   createShelf: () => call<ShelfListing>('POST', '/api/shelf/create'),
   relink: (projectId: string, folder: string) => call<{ relinked: number; stillMissing: number }>('POST', `/api/projects/${projectId}/relink`, { folder }),
   exportPdf: (projectId: string, doc: BookDocument, bleedMode?: 'all' | 'outer', quality?: 'share' | 'good' | 'best') =>
@@ -183,3 +190,6 @@ export const api = {
 export const shelfPreviewUrl = (path: string) => `/api/shelf/preview?path=${encodeURIComponent(path)}`;
 
 export const thumbUrl = (assetId: string, size: 's' | 'm' = 's') => `/api/assets/${assetId}/thumb?size=${size}&v=2`;
+
+export const savedThumbUrl = (id: string) => `/api/saved-photos/${id}/thumb`;
+export const savedFileUrl = (id: string) => `/api/saved-photos/${id}/file`;

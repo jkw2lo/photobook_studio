@@ -1,13 +1,17 @@
 import { useMemo, useState } from 'react';
 import {
-  ADDON_CATEGORIES, BOOK_TEMPLATES, MM_PER_PT, PAGE_ADDONS, addonElements, applyBookTemplate, applyPageAddon, chapterDateRanges, insertAddonSpread,
-  isPrintable, photoDays, scalePath, shapeDef, typePack,
-  type AddonCategory, type BookDocument, type BookTemplate, type Element, type PageAddon,
+  ADDON_CATEGORIES, BACK_PAGES, BOOK_TEMPLATES, BOOK_THEMES, COVER_TEMPLATES, FRONT_PAGES, MM_PER_PT, PAGE_ADDONS, STYLE_PRESETS, addTextPage, addonElements, applyBookTemplate, applyCoverTemplate,
+  applyPageAddon, bookTemplate, changeTheme, chapterDateRanges, currentOptions, decorateBook, hasChapters, insertAddonSpread, isPrintable, pageAddon, photoDays, removeBookTemplate, removeTextPages,
+  scalePath, shapeDef, textPages, typePack,
+  type AddonCategory, type BookDocument, type BookTemplateOptions, type BookTheme, type CaptionChoice, type Element, type PageAddon, type RemovalReport, type TextPage,
 } from '../../core';
 import { useEditor } from '../store';
+import { TitleFields } from './BookPanel';
+import { TemplateStrip } from './BookPreview';
+import { Icon } from './Icon';
 
-// Book templates (whole-book looks, in Layout › Templates) and page add-ons (contents, text sections,
-// quotes, openers… in the spread panel).
+// The book template in use and what can be changed about it (Layout › Templates), and page add-ons
+// (contents, text sections, quotes, openers… in the spread panel). Choosing a template: see Setup.
 
 /** Elements drawn small and simplified: text as real type, shapes as paths, frames as grey boxes. */
 function MiniElements({ elements, offsetX = 0 }: { elements: Element[]; offsetX?: number }) {
@@ -48,78 +52,197 @@ function MiniElements({ elements, offsetX = 0 }: { elements: Element[]; offsetX?
   );
 }
 
-// ---- book templates --------------------------------------------------------------------------------
+// ---- the template panel ----------------------------------------------------------------------------
 
-export function BookTemplatesSection() {
+const browse = (step: string, build = false) => useEditor.setState({ setup: { mode: 'browse', step, build } });
+
+/** Say what taking text pages out did. */
+function reportRemoval(r: RemovalReport) {
+  const parts = [`${r.removed} text page${r.removed === 1 ? '' : 's'} removed`];
+  if (r.filled) parts.push(`${r.filled} now hold${r.filled === 1 ? 's' : ''} photos`);
+  if (r.dropped) parts.push(`the book is ${r.dropped} pages shorter`);
+  if (r.blank) parts.push(`${r.blank} left blank for want of photos (Draft › Regenerate spaces them out)`);
+  if (r.locked) parts.push(`${r.locked} on locked spreads kept`);
+  useEditor.getState().toast(r.removed ? 'success' : 'info', `${parts.join(' · ')}. ⌘Z to go back.`);
+}
+
+function removePages(pages: TextPage[], label: string) {
+  const st = useEditor.getState();
+  let report: RemovalReport | null = null;
+  const ok = st.run(label, (d) => {
+    const res = removeTextPages(d, st.assets, pages);
+    report = res.report;
+    return res.doc;
+  });
+  if (!ok || !report) return;
+  const { doc, currentSpread } = useEditor.getState();
+  if (doc && currentSpread >= doc.spreads.length) st.goToSpread(doc.spreads.length - 1);
+  reportRemoval(report);
+}
+
+/** On a spread with a page of words: what it is, and a way to take it out. */
+export function TextPageNotice({ spreadId }: { spreadId: string }) {
   const doc = useEditor((s) => s.doc)!;
-  const assets = useEditor((s) => s.assets);
-  const usable = assets.filter((a) => !a.excluded && !a.missing).length;
-  const apply = (t: BookTemplate) => {
-    const st = useEditor.getState();
-    let pages = 0;
-    const ok = st.run(`Book template: ${t.name}`, (d) => {
-      const res = applyBookTemplate(d, assets, t.id);
-      useEditor.setState({ draftReport: res.report });
-      pages = res.report.pages;
-      return res.doc;
-    });
-    if (ok) {
-      st.goToSpread(1);
-      st.toast('success', `“${t.name}” — ${pages} pages with contents, chapter openers and closing pages. Everything is editable; ⌘Z to go back.`);
-    }
-  };
+  const pages = useMemo(() => textPages(doc).filter((p) => p.spreadId === spreadId && !p.locked), [doc, spreadId]);
+  if (!pages.length) return null;
   return (
-    <div className="stack">
-      <div className="book-templates">
-        {BOOK_TEMPLATES.map((t) => (
-          <button key={t.id} className={`book-template ${doc.template === t.id ? 'on' : ''}`} onClick={() => apply(t)} disabled={!usable} title={t.description}>
-            <BookTemplatePreview t={t} title={doc.title} />
-            <strong className="small">{t.name}</strong>
-            <span className="muted small">{t.description}</span>
-          </button>
-        ))}
-      </div>
-      <p className="muted small">A template restyles and redrafts the whole book from your photos — type, colours, cover and grade — and adds a contents page, chapter openers and closing pages. Locked spreads are kept. Regenerating keeps the template pages and anything you typed on them.</p>
+    <div className="text-page-list">
+      {pages.map((p) => (
+        <div key={p.side} className="text-page">
+          <Icon name="text" size={13} />
+          <span className="ellipsis">Page {p.pageNumber} · {p.name}</span>
+          <button className="btn btn-small" onClick={() => removePages([p], `Remove ${p.name}`)} title="Take this page of text out; its space goes to photos">Remove</button>
+        </div>
+      ))}
     </div>
   );
 }
 
-/** An open book: title page on the right in the template's type and colours, photos on the left. */
-function BookTemplatePreview({ t, title }: { t: BookTemplate; title: string }) {
-  const pack = typePack(t.typePack);
-  const W = 120;
-  const H = 60;
+/** Layout › Templates: the template in use and everything about it that can be changed. */
+export function BookTemplatePanel() {
+  const doc = useEditor((s) => s.doc)!;
+  const assets = useEditor((s) => s.assets);
+  const usable = assets.some((a) => !a.excluded && !a.missing);
+  const t = bookTemplate(doc.template);
+  const o = useMemo(() => currentOptions(doc), [doc]);
+  const pages = useMemo(() => textPages(doc), [doc]);
+  const chapters = useMemo(() => hasChapters(assets), [assets]);
+  const st = useEditor.getState();
+  const redraft = (label: string, options: Partial<BookTemplateOptions>) => {
+    if (t) st.run(label, (d) => applyBookTemplate(d, assets, t.id, { options: { ...currentOptions(d), ...options }, seed: d.generation?.settings.seed }).doc);
+  };
+  /** A change to the pages as they are, remembering the choice. */
+  const adjust = (label: string, options: Partial<BookTemplateOptions>, fn: (d: BookDocument) => BookDocument) =>
+    st.run(label, (d) => fn({ ...d, templateOptions: { ...currentOptions(d), ...options } }));
+  const remove = () => {
+    if (st.run('Remove template', (d) => removeBookTemplate(d, assets).doc)) {
+      st.goToSpread(1);
+      st.toast('success', 'Template removed — colours, decorations and text pages included. ⌘Z to bring it back.');
+    }
+  };
+  const addable = [...FRONT_PAGES, ...BACK_PAGES].filter((id) => !pages.some((p) => p.addonId === id) && (chapters || (id !== 'contents' && id !== 'itinerary')));
+  const openers = pages.filter((p) => p.name.startsWith('Chapter page'));
+  const add = (id: string) => {
+    let at = 0;
+    const ok = st.run(`Add ${pageAddon(id)?.name ?? 'page'}`, (d) => {
+      const res = addTextPage(d, assets, id);
+      at = res.spreadIndex;
+      return res.doc;
+    });
+    if (ok) st.goToSpread(at);
+  };
+
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="book-template-preview" aria-hidden>
-      <rect width={W} height={H} rx="2" fill={t.background} />
-      <line x1={W / 2} y1="0" x2={W / 2} y2={H} stroke="rgba(0,0,0,0.12)" strokeWidth="0.6" />
-      {t.stylePresetId === 'scrapbook' ? (
-        <>
-          <rect x="8" y="8" width="26" height="19" fill="#c9ccd3" stroke="#fff" strokeWidth="1.2" transform="rotate(-4 21 17)" />
-          <rect x="24" y="28" width="26" height="20" fill="#b9bdc6" stroke="#fff" strokeWidth="1.2" transform="rotate(3 37 38)" />
-        </>
-      ) : t.stylePresetId === 'collage' ? (
-        <>
-          <rect x="5" y="6" width="30" height="22" fill="#9aa0ab" />
-          <rect x="36" y="6" width="19" height="22" fill="#b5bac3" />
-          <rect x="5" y="29" width="19" height="25" fill="#b5bac3" />
-          <rect x="25" y="29" width="30" height="25" fill="#9aa0ab" />
-        </>
-      ) : t.stylePresetId === 'editorial' ? (
-        <rect x="0" y="0" width={W / 2} height={H} fill="#b5bac3" />
+    <div className="stack">
+      {t ? (
+        <div className="current-template">
+          <div className="current-template-preview"><TemplateStrip doc={doc} assets={assets} width={334} /></div>
+          <strong className="ellipsis">{o.name ?? t.name}</strong>
+          <span className="muted small">{t.description}</span>
+            <div className="row">
+              <button className="btn btn-small" disabled={!usable} onClick={() => browse('template', true)} title="Pick and choose its features: kinds of page, spacing, writing, decorations">Customise…</button>
+              <button className="btn btn-small btn-primary" disabled={!usable} onClick={() => browse('template')}>Change…</button>
+              <button className="btn btn-small" onClick={remove} title="Take the template off: its colours, type, decorations and text pages go, and the photos are drafted again plainly">Remove</button>
+            </div>
+        </div>
       ) : (
-        <rect x="12" y="12" width="36" height="28" fill="#c9ccd3" />
+        <div className="current-template">
+          <strong>No template</strong>
+          <span className="muted small">Browse {BOOK_TEMPLATES.length} designs and see each one with your own photos before you pick.</span>
+          <div className="row">
+            <button className="btn btn-primary" disabled={!usable} onClick={() => browse('template')}><Icon name="eye" /> Browse templates</button>
+            <button className="btn" disabled={!usable} onClick={() => browse('template', true)}><Icon name="sliders" /> Build your own</button>
+          </div>
+          {!usable && <span className="muted small">Import photos in the library first.</span>}
+        </div>
       )}
-      <text x={W * 0.75} y={H * 0.48} textAnchor="middle" fontSize="8" fill={t.textColor} fontFamily={`'${pack.roles.title.family}'`} fontWeight={pack.roles.title.weight}
-        letterSpacing={pack.roles.title.letterSpacingEm ? `${pack.roles.title.letterSpacingEm}em` : undefined}>
-        {(pack.roles.title.uppercase ? title.toUpperCase() : title).slice(0, 14)}
-      </text>
-      <line x1={W * 0.7} y1={H * 0.56} x2={W * 0.8} y2={H * 0.56} stroke={t.accent} strokeWidth="0.8" />
-      <text x={W * 0.75} y={H * 0.66} textAnchor="middle" fontSize="3.2" fill={t.textColor} opacity="0.7" fontFamily={`'${pack.roles.subtitle.family}'`}
-        letterSpacing={pack.roles.subtitle.letterSpacingEm ? `${pack.roles.subtitle.letterSpacingEm}em` : undefined}>
-        {pack.roles.subtitle.uppercase ? 'CONTENTS · CHAPTERS' : 'contents · chapters'}
-      </text>
-    </svg>
+
+      <div className="section-title">Theme</div>
+      <div className="theme-dots">
+        {BOOK_THEMES.map((th) => <ThemeDot key={th.id} theme={th} on={doc.style.themeId === th.id} onClick={() => st.run(`Theme: ${th.name}`, (d) => changeTheme(d, th.id, o.tint))} />)}
+      </div>
+      <label className="field check">
+        <input type="checkbox" checked={o.tint} onChange={(e) => adjust('Theme photo tint', { tint: e.target.checked }, (d) => (d.style.themeId ? changeTheme({ ...d, grade: e.target.checked ? d.grade : undefined }, d.style.themeId, e.target.checked) : { ...d, grade: e.target.checked ? d.grade : undefined }))} />
+        <span>Tint photos to match the theme</span>
+      </label>
+
+      {t && (
+        <>
+          <div className="section-title">Design</div>
+          <div className="field-row">
+            <label className="field">
+              <span>Layout style (redrafts)</span>
+              <select value={doc.style.presetId} onChange={(e) => redraft('Change style', { stylePresetId: e.target.value })}>
+                {doc.style.mix && <option value={doc.style.presetId}>Your mix</option>}
+                {STYLE_PRESETS.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select>
+            </label>
+            <label className="field">
+              <span>Cover</span>
+              <select value={doc.cover?.layout?.spread ?? ''} disabled={doc.cover?.locked} onChange={(e) => adjust('Change cover layout', { cover: e.target.value }, (d) => applyCoverTemplate(d, e.target.value, st.assetMap, assets.filter((a) => !a.excluded && !a.missing)))}>
+                {COVER_TEMPLATES.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </label>
+          </div>
+          {t.decor.length > 0 && (
+            <label className="field check">
+              <input type="checkbox" checked={o.decor.length > 0} onChange={(e) => adjust('Page decorations', { decor: e.target.checked ? t.decor : [] }, (d) => decorateBook(d, e.target.checked ? t.decor : []))} />
+              <span>Page decorations ({decorLabel(t.decor)})</span>
+            </label>
+          )}
+          <div className="field">
+            <span>Captions (redrafts unlocked pages)</span>
+            <div className="seg seg-wide">
+              {CAPTION_CHOICES.map((c) => <button key={c.id} className={o.captions === c.id ? 'on' : ''} onClick={() => redraft('Captions', { captions: c.id })}>{c.name}</button>)}
+            </div>
+          </div>
+        </>
+      )}
+
+      <div className="row between">
+        <div className="section-title">Text pages {pages.length > 0 && <span className="muted">· {pages.length}</span>}</div>
+        {pages.length > 1 && <button className="link small" onClick={() => removePages(pages, 'Remove text pages')}>Remove all</button>}
+      </div>
+      {pages.length > 0 ? (
+        <div className="text-page-list">
+          {pages.map((p) => (
+            <div key={`${p.spreadId}${p.side}`} className="text-page">
+              <button className="link small" onClick={() => st.goToSpread(p.spreadIndex)} title="Show this page">p. {p.pageNumber}</button>
+              <span className="ellipsis">{p.name}</span>
+              {p.locked ? <Icon name="lock" size={12} /> : <button className="icon-btn" onClick={() => removePages([p], `Remove ${p.name}`)} title={`Remove “${p.name}”; its space goes to photos`} aria-label={`Remove ${p.name}`}><Icon name="trash" size={13} /></button>}
+            </div>
+          ))}
+        </div>
+      ) : <p className="muted small">None. The book is a title page and photos.</p>}
+      <div className="chip-row">
+        {addable.map((id) => <button key={id} className="chip" onClick={() => add(id)} title={pageAddon(id)?.description}>+ {pageAddon(id)?.name}</button>)}
+        {t && chapters && !openers.length && <button className="chip" onClick={() => redraft('Chapter pages', { chapterPages: true })} title="A title page for every chapter (redrafts unlocked pages)">+ Chapter pages</button>}
+      </div>
+
+      <div className="section-title">Title</div>
+      <TitleFields />
+    </div>
+  );
+}
+
+export const CAPTION_CHOICES: { id: CaptionChoice; name: string; description: string }[] = [
+  { id: 'none', name: 'None', description: 'No words under photos.' },
+  { id: 'date', name: 'Dates', description: 'The day each photo was taken.' },
+  { id: 'write', name: 'Short', description: 'A line under photos for you to write.' },
+  { id: 'long', name: 'Long', description: 'Some pages with a paragraph for you to write.' },
+];
+
+const DECOR_NAMES: Record<string, string> = { tape: 'tape', prints: 'instant prints', arches: 'arches', rounded: 'rounded photos', keyline: 'page frame', corners: 'corners', block: 'colour panels', film: 'sprocket holes', bw: 'black-and-white pages' };
+export const decorLabel = (kinds: string[]) => kinds.map((k) => DECOR_NAMES[k] ?? 'pattern').join(', ');
+
+export function ThemeDot({ theme, on, onClick }: { theme: BookTheme; on: boolean; onClick: () => void }) {
+  const title = typePack(theme.typePack).roles.title;
+  return (
+    <button className={`theme-dot ${on ? 'on' : ''}`} onClick={onClick} title={theme.name} aria-label={theme.name} aria-pressed={on}>
+      <span className="theme-dot-face" style={{ background: theme.background, color: theme.textColor, fontFamily: `'${title.family}'`, fontWeight: title.weight }}>
+        Aa<i style={{ background: theme.accent }} />
+      </span>
+    </button>
   );
 }
 

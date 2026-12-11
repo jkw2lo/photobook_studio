@@ -5,6 +5,7 @@ import { makeImageElement, makeShapeElement, makeTextElement, textSizeFor } from
 import { pageCountOf, printer } from './printers';
 import { newId } from './random';
 import { coverDims, coverGeometry } from './surface';
+import { areaFilledBy, coverAreas, coverFrame, type CoverFrame } from './areas';
 import { MM_PER_PT } from './units';
 
 // Cover layouts. Coordinates: x = 0 at the back cover's left trim edge; back | spine | front.
@@ -19,11 +20,19 @@ export const COVER_TEMPLATES: CoverTemplate[] = [
   { id: 'cover-band', name: 'Photo + title band', description: 'Photo bleeds off the top and outer edge of the front; title sits on the paper colour below.' },
   { id: 'cover-framed', name: 'Framed photo', description: 'Photo inside generous margins with the title beneath. Quiet and classic.' },
   { id: 'cover-wrap', name: 'Wraparound photo', description: 'One photo across back, spine and front. Best with a wide landscape; title on a paper-colour panel.' },
+  { id: 'cover-plate', name: 'Bookplate', description: 'Photo fills the front, with the title on a framed plate in the middle.' },
+  { id: 'cover-type', name: 'Just the title', description: 'No photo on the front: the title in large type on the book’s accent colour.' },
 ];
 
 export interface CoverPhotos {
   front?: PhotoAsset | null;
   back?: PhotoAsset | null;
+}
+
+/** White or near-black, whichever reads on this colour. */
+function readableOn(hex: string): string {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) || 0);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 140 ? '#1d1d1b' : '#ffffff';
 }
 
 /** Spine text only when the spine is wide enough and the printer allows it at this page count. */
@@ -63,8 +72,24 @@ export function layoutCover(doc: BookDocument, templateId: string, photos: Cover
   } else if (templateId === 'cover-framed') {
     const p = photos.front ?? null;
     const m = safe * 1.4;
-    els.push(makeImageElement(doc, p, { x: frontX + m, y: m, w: W - 2 * m, h: H * 0.6 }, 0, false));
+    els.push(makeImageElement(doc, p, { x: frontX + m, y: m, w: W - 2 * m, h: Math.min(H * 0.6, H * 0.67 - m) }, 0, false));
     titleBlock(H * 0.7);
+  } else if (templateId === 'cover-plate') {
+    els.push(makeImageElement(doc, photos.front ?? null, { x: frontX, y: -wrap, w: W + wrap, h: H + 2 * wrap }, 0, true));
+    const plate = { x: frontX + W * 0.19, y: H * 0.36, w: W * 0.62, h: H * 0.28 };
+    const inset = Math.min(plate.w, plate.h) * 0.06;
+    els.push(makeShapeElement(plate, doc.style.background));
+    els.push({ ...makeShapeElement({ x: plate.x + inset, y: plate.y + inset, w: plate.w - 2 * inset, h: plate.h - 2 * inset }, 'none'), strokeColor: doc.style.textColor, strokeWidthMm: 0.3 });
+    const t = makeTextElement(doc, 'title', title, { x: plate.x + inset * 2, y: plate.y + plate.h * 0.28, w: plate.w - inset * 4, h: plate.h * 0.3 });
+    t.fontSizePt = Math.round(titleSize * 0.66 * 2) / 2;
+    els.push(t);
+    if (subtitle) els.push(makeTextElement(doc, 'subtitle', subtitle, { x: plate.x + inset * 2, y: plate.y + plate.h * 0.64, w: plate.w - inset * 4, h: plate.h * 0.14 }));
+  } else if (templateId === 'cover-type') {
+    els.push(makeShapeElement({ x: frontX, y: -wrap, w: W + wrap, h: H + 2 * wrap }, doc.style.accentColor ?? doc.style.textColor));
+    const ink = readableOn(doc.style.accentColor ?? doc.style.textColor);
+    const t = makeTextElement(doc, 'title', title, { x: frontX + safe, y: H * 0.34, w: W - 2 * safe, h: H * 0.26 });
+    els.push({ ...t, fontSizePt: Math.round(titleSize * 1.15 * 2) / 2, color: ink, styleLinked: false });
+    if (subtitle) els.push({ ...makeTextElement(doc, 'subtitle', subtitle, { x: frontX + safe, y: H * 0.64, w: W - 2 * safe, h: H * 0.06 }), color: ink, styleLinked: false });
   } else {
     // cover-band (default): front photo bleeds off top and outer edge, stops at the spine fold.
     const p = photos.front ?? null;
@@ -177,8 +202,8 @@ export function coverPhotos(doc: BookDocument, assets: Map<string, PhotoAsset>):
 }
 
 export function makeCover(doc: BookDocument, templateId: string, photos: CoverPhotos, keepId?: string): Cover {
-  const spineMm = coverDims(doc).spine.mm;
-  return { id: keepId ?? newId(), locked: false, spineMm, layout: { spread: templateId }, elements: layoutCover(doc, templateId, photos) };
+  const { spineMm, panelW, panelH, wrap } = coverFrame(doc);
+  return { id: keepId ?? newId(), locked: false, spineMm, frame: { panelW, panelH, wrap }, layout: { spread: templateId }, elements: layoutCover(doc, templateId, photos) };
 }
 
 /** Pick cover photos from a set: best landscape for the front, next best for the back. */
@@ -190,26 +215,37 @@ export function chooseCoverPhotos(candidates: PhotoAsset[], score: (a: PhotoAsse
 }
 
 /**
- * Keep the cover aligned when the spine width changes (pages added or removed, binding or
- * override changed): front-cover elements move by the change, spine elements by half of it,
- * and elements spanning the whole cover grow with it.
+ * Keep the cover aligned when its spine or boards change size (pages added or removed, binding or
+ * override changed): whatever fills an area exactly still does, front-cover elements move by the
+ * change, spine elements stay on the spine, and elements spanning the whole cover grow with it.
  */
 export function reconcileCover(doc: BookDocument): BookDocument {
   const cover = doc.cover;
   if (!cover) return doc;
-  const { panelW, spine } = coverDims(doc);
-  const S = spine.mm;
-  const old = cover.spineMm;
-  if (Math.abs(S - old) < 0.01) return doc;
-  const d = S - old;
+  const now = coverFrame(doc);
+  const then: CoverFrame = { ...now, ...cover.frame, spineMm: cover.spineMm };
+  const moved = (['panelW', 'panelH', 'wrap', 'spineMm'] as const).some((k) => Math.abs(now[k] - then[k]) >= 0.01);
+  if (!moved) return doc;
+  const before = coverAreas(then);
+  const after = coverAreas(now);
+  const front = now.panelW + now.spineMm - (then.panelW + then.spineMm);
+  const middle = now.panelW + now.spineMm / 2 - (then.panelW + then.spineMm / 2);
   return produce(doc, (draft) => {
     const c = draft.cover!;
     for (const el of c.elements as Draft<Element>[]) {
+      // Something filling an area exactly goes on filling it.
+      const filled = areaFilledBy(before, el);
+      const area = filled && after.find((a) => a.id === filled.id);
+      if (area) {
+        Object.assign(el, { xMm: area.rect.x, yMm: area.rect.y, widthMm: area.rect.w, heightMm: area.rect.h });
+        continue;
+      }
       const cx = el.xMm + el.widthMm / 2;
-      if (el.xMm < panelW && el.xMm + el.widthMm > panelW + old) el.widthMm += d;
-      else if (cx >= panelW + old) el.xMm += d;
-      else if (cx >= panelW) el.xMm += d / 2;
+      if (el.xMm < then.panelW && el.xMm + el.widthMm > then.panelW + then.spineMm) el.widthMm = Math.max(1, el.widthMm + front);
+      else if (cx >= then.panelW + then.spineMm) el.xMm += front;
+      else if (cx >= then.panelW) el.xMm += middle;
     }
-    c.spineMm = S;
+    c.spineMm = now.spineMm;
+    c.frame = { panelW: now.panelW, panelH: now.panelH, wrap: now.wrap };
   });
 }

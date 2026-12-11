@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { POSTER_SIZES, PRINTERS, SIZE_PRESETS, STYLE_PRESETS, printer, type BindingId, type PrinterId } from '../../core';
+import { POSTER_SIZES, PRINTERS, SIZE_PRESETS, printer, type BindingId, type PrinterId } from '../../core';
 import { api, type ProjectSummary } from '../api';
 import { Icon } from './Icon';
 import { QuitButton } from './QuitButton';
@@ -178,7 +178,7 @@ function NewPosterForm({ onClose }: { onClose: () => void }) {
             </div>
           </div>
         </div>
-        <p className="muted small">After importing photos, use Auto collage to choose a mosaic, grid, hero or pinboard layout. 0.125 in bleed on every edge; change it in Print › Setup if your print shop asks for something else.</p>
+        <p className="muted small">Next you’ll add photos and choose a design. 0.125 in bleed on every edge; change it in Print › Setup if your print shop asks for something else.</p>
         {error && <div className="notice notice-error">{error}</div>}
       </div>
       <div className="modal-foot">
@@ -199,7 +199,6 @@ function NewBookForm({ onClose }: { onClose: () => void }) {
   const pr = printer(printerId);
   const sizes = pr.id === 'custom' ? SIZE_PRESETS : pr.sizes;
   const [sizeId, setSizeId] = useState(sizes[1]?.id ?? sizes[0].id);
-  const [stylePresetId, setStyle] = useState('editorial');
   const bind = pr.bindings.find((b) => b.id === bindingId) ?? pr.bindings[0];
   const [pages, setPages] = useState(24);
   const [busy, setBusy] = useState(false);
@@ -208,7 +207,7 @@ function NewBookForm({ onClose }: { onClose: () => void }) {
     setBusy(true);
     setError(null);
     try {
-      const { doc } = await api.createProject({ title: title.trim() || 'Untitled book', sizeId, stylePresetId, pages, printerId, bindingId });
+      const { doc } = await api.createProject({ title: title.trim() || 'Untitled book', sizeId, pages, printerId, bindingId });
       location.hash = `#/book/${doc.id}`;
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -251,16 +250,10 @@ function NewBookForm({ onClose }: { onClose: () => void }) {
           </select>
         </label>
         <label className="field">
-          <span>Style</span>
-          <select value={stylePresetId} onChange={(e) => setStyle(e.target.value)}>
-            {STYLE_PRESETS.map((s) => <option key={s.id} value={s.id}>{s.name} — {s.description}</option>)}
-          </select>
-        </label>
-        <label className="field">
           <span>Pages{bind.minPages ? ` (${bind.minPages}–${bind.maxPages} for this binding)` : ''} — you can change this later</span>
           <input type="number" min={bind.minPages ?? 4} max={bind.maxPages ?? 400} step={2} value={pages} onChange={(e) => setPages(Number(e.target.value))} />
         </label>
-        <p className="muted small">{pr.notes}</p>
+        <p className="muted small">{pr.notes} Next you’ll add photos and choose how the book looks.</p>
         {error && <div className="notice notice-error">{error}</div>}
       </div>
       <div className="modal-foot">

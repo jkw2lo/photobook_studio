@@ -1,11 +1,11 @@
-import { produce, type Draft } from 'immer';
+import { current, produce, type Draft } from 'immer';
 import type { BindingId, BookDocument, BookSettings, BookStyle, ColorGrade, SurfacePattern, Element, ImageElement, PhotoAsset, PrinterId, Spread, TextRole } from './model';
 import { blankSpread, pageContentRect, pageTrimRect, type PageSide } from './book';
 import { aspectOf, dateRangeOf } from './curation';
-import { defaultCrop } from './geometry';
+import { defaultCrop, photoSize } from './geometry';
 import { chooseTemplate, isCutout, keepSubjectOutOfGutter, layoutPage, makeImageElement, makeTextElement, pageOfElement, templateOrThrow } from './layout';
 import { mulberry32, newId } from './random';
-import { stylePreset, styleFromPreset } from './styles';
+import { styleFromPreset } from './styles';
 import { template as findTemplate } from './templates';
 import { chooseCoverPhotos, coverPhotos, makeCover, reconcileCover } from './cover';
 import { pageCountOf, presetSettings } from './printers';
@@ -13,7 +13,10 @@ import { findSurface } from './surface';
 import { pageScale, recolorLinkedText, restyleText, roleSizePt, roleStyle, setRoleStyle, styleFields } from './typography';
 import { MM_PER_PT } from './units';
 import { layoutCollage } from './collage';
-import { MOSAIC_LAYOUT } from './generator';
+import { MOSAIC_LAYOUT, STORY_PLACEHOLDER, writtenWords } from './generator';
+import { STORY_TEMPLATES, bookPreset } from './mix';
+import { redecorateSpread } from './decor';
+import { keepPhotoEdits, mirrorCrop } from './photoEdits';
 
 // Every edit is a pure function BookDocument → BookDocument. The UI's undo history stores the
 // resulting documents (structural sharing keeps that cheap), so undo restores state exactly.
@@ -60,7 +63,11 @@ export function duplicateElement(doc: BookDocument, spreadId: string, elementId:
   const next = produce(doc, (d) => {
     const s = findSpread(d, spreadId);
     const el = findElement(s, elementId);
-    s.elements.push({ ...structuredClone(el), id, xMm: el.xMm + 5, yMm: el.yMm + 5, locked: false } as Draft<Element>);
+    // `el` is an immer draft (a proxy), which structuredClone can't copy: take a plain copy first.
+    const copy = { ...structuredClone(current(el)), id, xMm: el.xMm + 5, yMm: el.yMm + 5, locked: false } as Draft<Element>;
+    if (copy.type === 'image') delete copy.pinned;
+    delete copy.groupId;
+    s.elements.push(copy);
   });
   return { doc: next, newId: id };
 }
@@ -84,7 +91,12 @@ export function setFramePhoto(doc: BookDocument, spreadId: string, elementId: st
     if (el.locked) throw new CommandError('Frame is locked');
     el.assetId = asset?.id ?? null;
     el.crop = defaultCrop(asset);
-    delete el.adjust; // adjustments were for the previous photo
+    // Adjustments, mirroring and turning were for the previous photo.
+    delete el.adjust;
+    delete el.flipX;
+    delete el.flipY;
+    delete el.turn;
+    delete el.tiltDeg;
     cutoutLook(el, asset);
   });
 }
@@ -119,6 +131,13 @@ export function swapFramePhotos(
     cutoutLook(eb, ida ? assets.get(ida) : null, idb ? assets.get(idb) : null);
     // Colour adjustments belong to the photo: they move with it.
     [ea.adjust, eb.adjust] = [eb.adjust, ea.adjust];
+    // So do mirroring, turning and levelling (with the crop to match).
+    [ea.flipX, eb.flipX] = [eb.flipX, ea.flipX];
+    [ea.flipY, eb.flipY] = [eb.flipY, ea.flipY];
+    [ea.turn, eb.turn] = [eb.turn, ea.turn];
+    [ea.tiltDeg, eb.tiltDeg] = [eb.tiltDeg, ea.tiltDeg];
+    ea.crop = mirrorCrop(ea.crop, ea);
+    eb.crop = mirrorCrop(eb.crop, eb);
   });
 }
 
@@ -180,7 +199,8 @@ export function fitFrameToPhoto(doc: BookDocument, spreadId: string, elementId: 
     const el = findElement(findSpread(d, spreadId), elementId);
     if (el.type !== 'image') return;
     const area = el.widthMm * el.heightMm;
-    const ar = aspectOf(asset);
+    const shown = photoSize(asset, el);
+    const ar = shown.w / shown.h;
     const w = Math.sqrt(area * ar);
     const h = w / ar;
     el.xMm += (el.widthMm - w) / 2;
@@ -208,7 +228,7 @@ export function insertSpreadAfter(doc: BookDocument, index: number): BookDocumen
 export function duplicateSpread(doc: BookDocument, index: number): BookDocument {
   if (!isMiddle(doc, index)) throw new CommandError('Only inner spreads can be duplicated');
   return produce(doc, (d) => {
-    const copy = structuredClone(d.spreads[index]) as Spread;
+    const copy = structuredClone(current(d.spreads[index])) as Spread;
     copy.id = newId();
     copy.locked = false;
     copy.elements = copy.elements.map((e) => ({ ...e, id: newId() }));
@@ -327,15 +347,17 @@ export function applyTemplate(
     title: doc.title,
     subtitle: doc.subtitle,
     heading: (textOf('heading') as { text?: string } | undefined)?.text,
+    body: (textOf('body') as { text?: string } | undefined)?.text ?? STORY_PLACEHOLDER,
+    label: dateRangeOf(photos) || undefined,
   };
   let fresh = layoutPage(doc, t, target, photos, text);
   fresh = fresh.map((el) => (el.type === 'image' && el.assetId ? keepSubjectOutOfGutter(el, assets.get(el.assetId)!, doc) : el));
-  return produce(doc, (d) => {
+  return redecorateSpread(produce(doc, (d) => {
     const s = d.spreads[spreadIndex];
     const affectedIds = new Set(affected.map((e) => e.id));
-    s.elements = [...s.elements.filter((e) => !affectedIds.has(e.id)), ...(fresh as Draft<Element>[]), ...(keep as Draft<Element>[])];
+    s.elements = [...s.elements.filter((e) => !affectedIds.has(e.id)), ...(keepPhotoEdits(affected, fresh) as Draft<Element>[]), ...(keep as Draft<Element>[])];
     s.layout = target === 'spread' ? { spread: t.id } : { ...(s.layout?.spread ? {} : s.layout), [target]: t.id };
-  });
+  }), spreadIndex);
 }
 
 /**
@@ -346,7 +368,10 @@ export function shuffleSpreadLayout(doc: BookDocument, spreadIndex: number, asse
   const spread = doc.spreads[spreadIndex];
   if (!spread) throw new CommandError('Spread not found');
   if (spread.locked) throw new CommandError('Spread is locked — unlock it to change its layout');
-  const preset = stylePreset(doc.style.presetId);
+  const g = doc.generation?.settings;
+  const long = !!g?.includeCaptions && g.captionText === 'long';
+  const preset = bookPreset(doc.style, g?.includeCaptions ? g.captionText ?? 'date' : 'none');
+  const words = writtenWords(doc, [...assets.values()]);
   const rng = mulberry32(seed);
   const n = doc.spreads.length;
   const sides: PageSide[] = spreadIndex === 0 ? ['right'] : spreadIndex === n - 1 ? ['left'] : ['left', 'right'];
@@ -377,28 +402,32 @@ export function shuffleSpreadLayout(doc: BookDocument, spreadIndex: number, asse
     let cursor = 0;
     for (const side of sides) {
       const count = side === 'left' ? pick.left : pick.right;
-      const pagePhotos = photos.slice(cursor, cursor + Math.min(count, 6));
+      const pagePhotos = photos.slice(cursor, cursor + Math.min(count, 9));
       cursor += count;
       if (!pagePhotos.length) continue;
       const avoid = [current[side] ?? '', layout.left ?? ''];
-      if (preset.layoutMode === 'mosaic' && pagePhotos.length >= 2) {
+      const body = pagePhotos.map((p) => words.get(p.id)?.body).find(Boolean);
+      const story = !!body && pagePhotos.length <= 2;
+      const mosaicKind = preset.kinds?.some((k) => k.mosaic) && pagePhotos.length >= 4 && rng() < 0.6;
+      if (!story && (preset.layoutMode === 'mosaic' || mosaicKind || pagePhotos.length > 6) && pagePhotos.length >= 2) {
         const shuffled = pagePhotos.map((p) => ({ p, k: rng() })).sort((a, b) => a.k - b.k).map((x) => x.p);
         elements.push(...layoutCollage(doc, pageContentRect(side, doc.settings, doc.style), shuffled, { style: 'mosaic', gapMm: doc.style.gapMm, seed }).elements);
         layout[side] = MOSAIC_LAYOUT;
         continue;
       }
       const special = spreadIndex === 0 && side === 'right' && pagePhotos.length === 1;
-      const t = special ? templateOrThrow('title-photo') : chooseTemplate(preset, pagePhotos, avoid, rng, doc, side);
-      const text = special ? { title: doc.title, subtitle: doc.subtitle } : { caption: captions ? dateRangeOf(pagePhotos) || undefined : undefined };
+      const t = special ? templateOrThrow('title-photo') : chooseTemplate(story ? { ...preset, templateWeights: STORY_TEMPLATES } : preset, pagePhotos, avoid, rng, doc, side);
+      const typed = pagePhotos.map((p) => words.get(p.id)?.caption).find(Boolean);
+      const text = special ? { title: doc.title, subtitle: doc.subtitle } : { caption: typed ?? (captions ? dateRangeOf(pagePhotos) || undefined : undefined), body: body ?? (long ? STORY_PLACEHOLDER : undefined), label: dateRangeOf(pagePhotos) || undefined };
       elements.push(...layoutPage(doc, t, side, pagePhotos, text));
       layout[side] = t.id;
     }
   }
-  return produce(doc, (d) => {
+  return redecorateSpread(produce(doc, (d) => {
     const s = d.spreads[spreadIndex];
-    s.elements = [...(elements as Draft<Element>[]), ...(lockedEls as Draft<Element>[])];
+    s.elements = [...(keepPhotoEdits(spread.elements, elements) as Draft<Element>[]), ...(lockedEls as Draft<Element>[])];
     s.layout = layout;
-  });
+  }), spreadIndex);
 }
 
 export function templateName(id: string | undefined): string {
@@ -420,11 +449,11 @@ export function applyMosaicLayout(doc: BookDocument, spreadIndex: number, side: 
     ? { x: doc.style.marginOuterMm, y: doc.style.marginTopMm, w: doc.settings.trimWidthMm * 2 - 2 * doc.style.marginOuterMm, h: doc.settings.trimHeightMm - doc.style.marginTopMm - doc.style.marginBottomMm }
     : pageContentRect(side, doc.settings, doc.style);
   const { elements } = layoutCollage(doc, box, photos, { style: 'mosaic', gapMm: doc.style.gapMm, seed });
-  const keepIds = new Set(affected.filter((e) => e.type !== 'image' || e.locked).map((e) => e.id));
+  const keepIds = new Set(affected.filter((e) => (e.type !== 'image' && !e.decor) || e.locked).map((e) => e.id));
   const affectedIds = new Set(affected.map((e) => e.id));
   return produce(doc, (d) => {
     const s = d.spreads[spreadIndex];
-    s.elements = [...s.elements.filter((e) => !affectedIds.has(e.id) || keepIds.has(e.id)), ...(elements as Draft<Element>[])];
+    s.elements = [...s.elements.filter((e) => !affectedIds.has(e.id) || keepIds.has(e.id)), ...(keepPhotoEdits(affected, elements) as Draft<Element>[])];
     s.layout = side === 'spread' ? { spread: MOSAIC_LAYOUT } : { ...(s.layout?.spread ? {} : s.layout), [side]: MOSAIC_LAYOUT };
   });
 }
@@ -444,7 +473,8 @@ export function applyCoverTemplate(doc: BookDocument, templateId: string, assets
     const used = doc.spreads.flatMap((s) => s.elements).filter((e): e is ImageElement => e.type === 'image' && !!e.assetId).map((e) => assets.get(e.assetId!)).filter((a): a is PhotoAsset => !!a);
     photos = chooseCoverPhotos(used.length ? used : fallback, () => 0, used[0]);
   }
-  return { ...doc, cover: makeCover(doc, templateId, photos, doc.cover?.id) };
+  const cover = makeCover(doc, templateId, photos, doc.cover?.id);
+  return { ...doc, cover: { ...cover, elements: keepPhotoEdits(doc.cover?.elements ?? [], cover.elements) } };
 }
 
 export function setCoverLocked(doc: BookDocument, locked: boolean): BookDocument {

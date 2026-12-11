@@ -268,7 +268,9 @@ describe('architecture boundaries', () => {
       // Comments may cite documentation; code may not contain remote URLs.
       const src = readFileSync(f, 'utf8').split('\n').filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join('\n');
       const urls = src.match(/https?:\/\/[^\s'"`)]+/g) ?? [];
-      expect(urls.filter((u) => !/^https?:\/\/(127\.0\.0\.1|localhost)/.test(u)), f).toEqual([]);
+      // The SVG namespace is a name every SVG must carry, never an address anything fetches.
+      const local = (u: string) => /^https?:\/\/(127\.0\.0\.1|localhost)/.test(u) || u === 'http://www.w3.org/2000/svg';
+      expect(urls.filter((u) => !local(u)), f).toEqual([]);
     }
   });
 });

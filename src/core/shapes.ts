@@ -124,6 +124,14 @@ function wavyLine(): string {
   return `${top}${bottom}Z`;
 }
 
+/** A strip with sprocket holes along it. */
+function filmStrip(): string {
+  let d = rect(0, 0, 100, 100);
+  const n = 32;
+  for (let i = 0; i < n; i++) d += rect(Math.round(((i + 0.25) * 100) / n * 1000) / 1000, 30, Math.round((50 / n) * 1000) / 1000, 40);
+  return d;
+}
+
 // ---- the library -------------------------------------------------------------------------------
 
 export const SHAPES: ShapeDef[] = [
@@ -159,7 +167,9 @@ export const SHAPES: ShapeDef[] = [
   { id: 'double', name: 'Double line', category: 'line', d: rect(0, 0, 100, 30) + rect(0, 70, 100, 30), aspect: 40 },
   { id: 'dots', name: 'Dotted', category: 'line', d: dots(12), aspect: 12 },
   { id: 'wave', name: 'Wavy', category: 'line', d: wavyLine(), aspect: 10 },
+  { id: 'film', name: 'Film strip', category: 'line', d: filmStrip(), aspect: 28, evenOdd: true },
   { id: 'corners', name: 'Corners', category: 'line', d: poly([[0, 0], [30, 0], [30, 4], [4, 4], [4, 30], [0, 30]]) + poly([[100, 100], [70, 100], [70, 96], [96, 96], [96, 70], [100, 70]]), aspect: 1.4 },
+  { id: 'corners-fine', name: 'Fine corners', category: 'line', d: poly([[0, 0], [18, 0], [18, 1], [1, 1], [1, 18], [0, 18]]) + poly([[100, 0], [100, 18], [99, 18], [99, 1], [82, 1], [82, 0]]) + poly([[100, 100], [82, 100], [82, 99], [99, 99], [99, 82], [100, 82]]) + poly([[0, 100], [0, 82], [1, 82], [1, 99], [18, 99], [18, 100]]), aspect: 1.4 },
 
   // Icons
   { id: 'i-heart', name: 'Heart', category: 'icon', d: HEART, aspect: 1.05 },

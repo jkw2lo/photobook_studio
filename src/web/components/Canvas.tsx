@@ -1,22 +1,26 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   COVER_INDEX, addPhotoAt, defaultCrop, effectiveDpi, elementBounds, elementPlacement, geometryFor, innerBox, panCrop, toInnerBox, zoomCropAt,
-  elementsInRect, expandGroups, sizeSnap, spacingSnap, type SpacingMark, pageContentRect, pointInElement, setFramePhoto, unionBounds, surfaceAt, swapFramePhotos, updateElement, type BookDocument,
-  type Element, type ImageElement, type PhotoAsset, type SurfaceGeometry, MM_PER_PT,
-  backgroundArea, backgroundBox, circleOutline, imagePlacement, moveBackground, polygonArea, reframeCrop, scaleBackground, simplifyOutline, updateBackgroundImage, type BackgroundImage, type CropHandle, type Rect,
+  elementsInRect, expandGroups, mirrorCrop, addGuide, guidesOn, moveGuide, pageGuideLines, removeGuide, sizeSnap, spacingSnap, type SpacingMark, pageContentRect, pointInElement, setFramePhoto, unionBounds, surfaceAt, swapFramePhotos, updateElement, type BookDocument,
+  type Element, type ImageElement, type PhotoAsset, type SurfaceGeometry,
+  backgroundArea, backgroundBox, circleOutline, imagePlacement, MAX_TILT, editPhotos, photoPose, photoSize, tiltForLine, tiltImage, turnImage, turnPoint, moveBackground, polygonArea, reframeCrop, scaleBackground, simplifyOutline, updateBackgroundImage, type BackgroundImage, type CropHandle, type Rect,
 } from '../../core';
 import { thumbUrl } from '../api';
 import { applyAreaTool, setPhotoArea } from '../elementActions';
 import { selectedIds, useEditor, type CanvasTool } from '../store';
 import { ContextMenu, type MenuTarget } from './ContextMenu';
 import { Icon } from './Icon';
-import { ElementView, SpreadView, textCss } from './SpreadView';
+import { GuideLines, RULER_PX, Rulers, type GuideDrag } from './Rulers';
+import { useView } from '../viewPrefs';
+import { ElementView, SpreadView, poseCss, textCss } from './SpreadView';
 
 // The interactive editor surface (a spread or the cover). All pointer input lands on one overlay;
 // hit-testing uses the same rotated-rectangle geometry as core, so clicks, drags and drops agree
 // with what is drawn. Pointer moves are coalesced to one document update per animation frame.
 
 export const ASSET_MIME = 'application/x-photobook-asset';
+/** An edited photo saved from any project (its id). */
+export const SAVED_MIME = 'application/x-photobook-saved';
 
 type Handle = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
 type Gesture =
@@ -28,6 +32,8 @@ type Gesture =
   | { kind: 'cropzoom'; anchor: Pt; startDist: number; orig: ImageElement }
   /** Drag an edge or corner of the crop box: the frame changes, the photo stays put. */
   | { kind: 'cropbox'; start: Pt; orig: ImageElement; handle: CropHandle }
+  /** Draw along a horizon to level the photo. */
+  | { kind: 'horizon'; start: Pt; orig: ImageElement }
   | { kind: 'bgmove'; start: Pt; orig: BackgroundImage }
   | { kind: 'bgscale'; anchor: Pt; startDist: number; orig: BackgroundImage }
   | { kind: 'area'; start: Pt; orig: Rect; handle: Handle | 'move' | 'draw'; before: Rect | null }
@@ -62,6 +68,10 @@ export function Canvas() {
   const showGuides = useEditor((s) => s.showGuides);
   const zoom = useEditor((s) => s.zoom);
   const canvasTool = useEditor((s) => s.canvasTool);
+  const levelling = useEditor((s) => s.levelling);
+  const compare = useEditor((s) => s.compare);
+  /** The line being drawn along a horizon (page mm). */
+  const [horizon, setHorizon] = useState<{ from: Pt; to: Pt } | null>(null);
   /** The cut being drawn on a photo (frame-local mm), shown live. */
   const [cutDraft, setCutDraft] = useState<{ points?: Pt[]; circle?: { centre: Pt; r: number } } | null>(null);
   /** Width ÷ height the crop box keeps (null = free). */
@@ -71,6 +81,12 @@ export function Canvas() {
   const spreadCount = doc.spreads.length;
   const g = useMemo(() => geometryFor(doc.settings, spreadCount, index), [doc.settings, spreadCount, index]);
 
+  const rulers = useView((s) => s.rulers);
+  const snapOn = useView((s) => s.snap);
+  const pageGuides = useView((s) => s.pageGuides);
+  const [guideDrag, setGuideDrag] = useState<GuideDrag | null>(null);
+
+  const outerRef = useRef<HTMLDivElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
   const gestureRef = useRef<Gesture | null>(null);
@@ -98,7 +114,8 @@ export function Canvas() {
     const ro = new ResizeObserver(([e]) => setSize({ w: e.contentRect.width, h: e.contentRect.height }));
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+    // Without a surface ("No cover yet") there is no canvas: measure again once there is one.
+  }, [!!surface]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     setEditingText(null);
@@ -122,7 +139,7 @@ export function Canvas() {
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
-  }, []);
+  }, [!!surface]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!surface) return <NoCover />;
 
@@ -184,6 +201,10 @@ export function Canvas() {
         ys.push(c.y, c.y + c.h);
       }
     }
+    if (showGuides) {
+      for (const l of guidesOn(doc, index)) if (!skip.has(l.id)) (l.axis === 'x' ? xs : ys).push(l.mm);
+      for (const l of pageGuideLines(doc, g, pageGuides)) (l.axis === 'x' ? xs : ys).push(l.at);
+    }
     for (const el of surface.elements) {
       if (skip.has(el.id)) continue;
       const r = elementBounds(el);
@@ -200,6 +221,53 @@ export function Canvas() {
       if (Math.abs(d) <= threshold && (!best || Math.abs(d) < Math.abs(best.d))) best = { d, at: t };
     }
     return best;
+  };
+
+  // ---- guides -------------------------------------------------------------------------------
+  /** Drag a guide out of a ruler, or an existing one to a new place (off the page removes it). */
+  const dragGuide = (e: React.PointerEvent, axis: 'x' | 'y', existing?: { id: string; everywhere: boolean; mm: number }) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const everywhere = existing ? existing.everywhere : useView.getState().everySpread && index !== COVER_INDEX && doc.spreads.length > 1;
+    const owner = everywhere ? null : surface.id;
+    const t = snapTargets(new Set(existing ? [existing.id] : []));
+    const startAt = axis === 'x' ? e.clientX : e.clientY;
+    let mm: number | null = existing ? existing.mm : null;
+    let moved = !existing;
+    const move = (ev: PointerEvent) => {
+      const pos = axis === 'x' ? ev.clientX : ev.clientY;
+      if (!moved && Math.abs(pos - startAt) < 3) return;
+      moved = true;
+      const r = outerRef.current?.getBoundingClientRect();
+      const off = !r || ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom || (axis === 'x' ? ev.clientX - r.left : ev.clientY - r.top) < RULER_PX;
+      if (off) mm = null;
+      else {
+        const p = toMm(ev.clientX, ev.clientY)[axis];
+        const s = ev.altKey || !snapOn ? null : snapDelta([p], axis === 'x' ? t.xs : t.ys, 5 / scale);
+        mm = s ? s.at : p;
+      }
+      setGuideDrag({ axis, id: existing?.id, everywhere, mm });
+    };
+    const end = (commit: boolean) => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', cancel);
+      setGuideDrag(null);
+      if (!commit || !moved) return;
+      const st = useEditor.getState();
+      if (existing) st.run(mm === null ? 'Remove guide' : 'Move guide', (d) => (mm === null ? removeGuide(d, owner, existing.id) : moveGuide(d, owner, existing.id, mm)));
+      else if (mm !== null) {
+        const at = mm;
+        st.run('Add guide', (d) => addGuide(d, owner, axis, at).doc);
+        if (!st.showGuides) st.toggleGuides();
+      }
+    };
+    const up = () => end(true);
+    const cancel = () => end(false);
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', cancel);
   };
 
   /** Equal-spacing snap on the axes that had no edge snap; shows the matching gaps. */
@@ -269,6 +337,13 @@ export function Canvas() {
       const el = surface.elements.find((x) => x.id === cropId) as ImageElement | undefined;
       const asset = el?.assetId ? assets.get(el.assetId) : undefined;
       if (el && asset) {
+        if (levelling) {
+          capture(e.pointerId);
+          gestureRef.current = { kind: 'horizon', start: p, orig: el };
+          pendingEnd.current = p;
+          setHorizon({ from: p, to: p });
+          return;
+        }
         if (handle?.startsWith('cropbox-')) {
           capture(e.pointerId);
           gestureRef.current = { kind: 'cropbox', start: p, orig: el, handle: handle.slice(8) as CropHandle };
@@ -278,13 +353,15 @@ export function Canvas() {
         if (handle?.startsWith('cropzoom-')) {
           capture(e.pointerId);
           const c = handle.slice(9);
-          const anchor = { x: c.includes('w') ? placement.x + placement.w : placement.x, y: c.includes('n') ? placement.y + placement.h : placement.y };
+          const mid = { x: innerBox(el).w / 2, y: innerBox(el).h / 2 };
+          const anchor = turnPoint({ x: c.includes('w') ? placement.x + placement.w : placement.x, y: c.includes('n') ? placement.y + placement.h : placement.y }, el.tiltDeg ?? 0, mid);
           const at = toInnerBox(el, p.x, p.y);
           gestureRef.current = { kind: 'cropzoom', anchor, startDist: Math.max(1, Math.hypot(at.x - anchor.x, at.y - anchor.y)), orig: el };
           return;
         }
         // Drag anywhere on the photo — inside the frame or on the faint part outside it — to move it.
-        const at = toInnerBox(el, p.x, p.y);
+        const box = innerBox(el);
+        const at = turnPoint(toInnerBox(el, p.x, p.y), -(el.tiltDeg ?? 0), { x: box.w / 2, y: box.h / 2 });
         const onPhoto = at.x >= placement.x && at.x <= placement.x + placement.w && at.y >= placement.y && at.y <= placement.y + placement.h;
         if (onPhoto || pointInElement(el, p.x, p.y)) {
           capture(e.pointerId);
@@ -346,7 +423,9 @@ export function Canvas() {
   };
 
   /** Apply the latest pointer position; called at most once per animation frame. */
-  const applyMove = (clientX: number, clientY: number, shiftKey: boolean, altKey: boolean) => {
+  const applyMove = (clientX: number, clientY: number, shiftKey: boolean, alt: boolean) => {
+    // Alt, or the switch in the guides menu, turns snapping off.
+    const altKey = alt || !snapOn;
     const gst = gestureRef.current;
     if (!gst) return;
     const p = toMm(clientX, clientY);
@@ -502,14 +581,38 @@ export function Canvas() {
       }
       w = Math.max(5, w);
       h = Math.max(5, h);
-      // Match another item's width or height (Alt turns snapping off).
+      // Snap the dragged edges to the page, guides and other items; failing that, match another
+      // item's width or height (Alt turns snapping off).
       setMarks([]);
       if (!altKey && !(shiftKey && gst.handle.length === 2)) {
+        const movesX = gst.handle.includes('e') || gst.handle.includes('w');
+        const movesY = gst.handle.includes('n') || gst.handle.includes('s');
+        const lines: GuideLine[] = [];
+        let edgeX = false;
+        let edgeY = false;
+        if (Math.abs(o.rotationDeg) < 0.01) {
+          const t = snapTargets(id);
+          const east = gst.handle.includes('e');
+          const south = gst.handle.includes('s');
+          const sx = movesX ? snapDelta([east ? o.xMm + w : o.xMm + o.widthMm - w], t.xs, 6 / scale) : null;
+          const sy = movesY ? snapDelta([south ? o.yMm + h : o.yMm + o.heightMm - h], t.ys, 6 / scale) : null;
+          if (sx && w + (east ? sx.d : -sx.d) >= 5) {
+            w += east ? sx.d : -sx.d;
+            lines.push({ axis: 'x', at: sx.at });
+            edgeX = true;
+          }
+          if (sy && h + (south ? sy.d : -sy.d) >= 5) {
+            h += south ? sy.d : -sy.d;
+            lines.push({ axis: 'y', at: sy.at });
+            edgeY = true;
+          }
+        }
+        setGuides((prev) => (sameGuides(prev, lines) ? prev : lines));
         const others = surface.elements.filter((x) => x.id !== o.id).map(elementBounds);
         const m = sizeSnap(w, h, others, 5 / scale);
-        if (gst.handle.includes('e') || gst.handle.includes('w')) w = m.w;
-        if (gst.handle.includes('n') || gst.handle.includes('s')) h = m.h;
-        setSizeMatch({ w: m.matchW && (gst.handle.includes('e') || gst.handle.includes('w')) ? m.matchW : null, h: m.matchH && (gst.handle.includes('n') || gst.handle.includes('s')) ? m.matchH : null });
+        if (movesX && !edgeX) w = m.w;
+        if (movesY && !edgeY) h = m.h;
+        setSizeMatch({ w: m.matchW && movesX && !edgeX ? m.matchW : null, h: m.matchH && movesY && !edgeY ? m.matchH : null });
       }
       let ox = 0;
       let oy = 0;
@@ -534,13 +637,15 @@ export function Canvas() {
         if (Math.abs(deg - right) < 2) deg = right === -180 ? 180 : right;
       }
       gesture((d) => updateElement(d, sid, id, { rotationDeg: Math.round(deg * 10) / 10 }));
+    } else if (gst.kind === 'horizon') {
+      setHorizon({ from: gst.start, to: p });
     } else if (gst.kind === 'crop') {
       const o = gst.orig;
       const asset = o.assetId ? assets.get(o.assetId) : undefined;
       if (!asset) return;
       const a = toInnerBox(o, gst.start.x, gst.start.y);
       const b2 = toInnerBox(o, p.x, p.y);
-      const crop = panCrop(innerBox(o), { w: asset.widthPx, h: asset.heightPx }, o.crop, o.fit, b2.x - a.x, b2.y - a.y);
+      const crop = panCrop(innerBox(o), photoSize(asset, o), o.crop, o.fit, b2.x - a.x, b2.y - a.y, o.tiltDeg);
       gesture((d) => updateElement(d, sid, id, { crop }));
     } else if (gst.kind === 'cropzoom') {
       // Dragging a corner of the whole photo scales it about the opposite corner.
@@ -549,7 +654,7 @@ export function Canvas() {
       if (!asset) return;
       const at = toInnerBox(o, p.x, p.y);
       const factor = Math.hypot(at.x - gst.anchor.x, at.y - gst.anchor.y) / gst.startDist;
-      const crop = zoomCropAt(innerBox(o), { w: asset.widthPx, h: asset.heightPx }, o.crop, o.fit, factor, gst.anchor);
+      const crop = zoomCropAt(innerBox(o), photoSize(asset, o), o.crop, o.fit, factor, gst.anchor, undefined, o.tiltDeg);
       gesture((d) => updateElement(d, sid, id, { crop }));
     } else if (gst.kind === 'cropbox') {
       const o = gst.orig;
@@ -562,7 +667,7 @@ export function Canvas() {
       const lx = dxw * Math.cos(rad) + dyw * Math.sin(rad);
       const ly = -dxw * Math.sin(rad) + dyw * Math.cos(rad);
       const ratio = cropRatio ?? (shiftKey ? o.widthMm / o.heightMm : null);
-      const patch = reframeCrop(o, { w: asset.widthPx, h: asset.heightPx }, gst.handle, lx, ly, ratio);
+      const patch = reframeCrop(o, photoSize(asset, o), gst.handle, lx, ly, ratio);
       gesture((d) => updateElement(d, sid, id, patch));
     }
   };
@@ -662,6 +767,17 @@ export function Canvas() {
       run(t.mode === 'keep' ? 'Cut out photo' : 'Erase from photo', (d) => updateElement(d, surface.id, el.id, { mask, borderMm: 0, ...(isPosterDoc ? { pinned: true } : {}) }));
       return;
     }
+    if (gst.kind === 'horizon') {
+      setHorizon(null);
+      const end = pendingEnd.current;
+      const o = gst.orig;
+      // Too short to tell which way it points.
+      if (!end || Math.hypot(end.x - gst.start.x, end.y - gst.start.y) * scale < 20) return;
+      const line = turnPoint({ x: end.x - gst.start.x, y: end.y - gst.start.y }, -o.rotationDeg);
+      run('Level photo', (d) => editPhotos(d, surface.id, [o.id], (x) => tiltImage(x, tiltForLine(x, line.x, line.y))));
+      useEditor.setState({ levelling: false });
+      return;
+    }
     if (gst.kind === 'cropbox') return endGesture('Crop photo');
     const labels = { move: 'Move', resize: 'Resize', rotate: 'Rotate', crop: 'Adjust crop', cropzoom: 'Zoom photo' } as const;
     endGesture(`${labels[gst.kind]} ${gst.orig.type === 'image' ? 'photo' : gst.orig.type === 'text' ? 'text' : 'shape'}`);
@@ -710,7 +826,7 @@ export function Canvas() {
     const factor = Math.exp(-e.deltaY * (e.ctrlKey || e.metaKey ? 0.01 : 0.0015));
     const p = toMm(e.clientX, e.clientY);
     const at = toInnerBox(el, p.x, p.y);
-    const crop = zoomCropAt(innerBox(el), { w: asset.widthPx, h: asset.heightPx }, el.crop, el.fit, factor, at);
+    const crop = zoomCropAt(innerBox(el), photoSize(asset, el), el.crop, el.fit, factor, at, undefined, el.tiltDeg);
     // Consecutive wheel ticks merge into one undo step.
     gesture((d) => updateElement(d, surface.id, el.id, { crop }));
     if (wheelTimer.current) clearTimeout(wheelTimer.current);
@@ -718,7 +834,7 @@ export function Canvas() {
   };
   // ---- drag & drop from the library -------------------------------------------------------
   const onDragOver = (e: React.DragEvent) => {
-    if (!e.dataTransfer.types.includes(ASSET_MIME)) return;
+    if (!e.dataTransfer.types.includes(ASSET_MIME) && !e.dataTransfer.types.includes(SAVED_MIME)) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = 'copy';
     const hit = hitTest(toMm(e.clientX, e.clientY), (el) => el.type === 'image' && !el.locked);
@@ -728,12 +844,21 @@ export function Canvas() {
 
   const onDrop = (e: React.DragEvent) => {
     const assetId = e.dataTransfer.getData(ASSET_MIME);
+    const savedId = e.dataTransfer.getData(SAVED_MIME);
     setDropTarget(null);
-    if (!assetId) return;
+    if (!assetId && !savedId) return;
     e.preventDefault();
-    const asset = assets.get(assetId);
-    if (!asset) return;
     const p = toMm(e.clientX, e.clientY);
+    if (savedId) {
+      // Join this project's photos first, then land where it was dropped.
+      void useEditor.getState().useSaved(savedId).then((asset) => asset && place(asset, p));
+      return;
+    }
+    const asset = assets.get(assetId);
+    if (asset) place(asset, p);
+  };
+
+  const place = (asset: PhotoAsset, p: Pt) => {
     const hit = hitTest(p, (el) => el.type === 'image' && !el.locked);
     if (surface.locked) return useEditor.getState().toast('error', `This ${index === COVER_INDEX ? 'cover' : 'spread'} is locked. Unlock it to change photos.`);
     if (hit) {
@@ -755,25 +880,31 @@ export function Canvas() {
   const cropAsset = cropEl?.assetId ? assets.get(cropEl.assetId) : undefined;
   const hovered = !tool && hoverId && hoverId !== selected?.id ? surface.elements.find((x) => x.id === hoverId) : undefined;
   const swapTarget = swapDrag?.target ? surface.elements.find((x) => x.id === swapDrag.target) : undefined;
+  // "Hold for before": the page without the colour being edited.
+  const shown = compare === 'page' ? { ...surface, grade: undefined }
+    : compare === 'photo' ? { ...surface, elements: surface.elements.map((x) => (x.type === 'image' && (x.id === selected?.id || multi.includes(x.id)) ? { ...x, adjust: undefined } : x)) } : surface;
   const totalW = (g.width + 2 * b) * scale;
-  const cursor = tool?.kind === 'background' ? 'move' : tool?.kind === 'area' || tool?.kind === 'cut' ? 'crosshair' : hovered && !hovered.locked ? 'move' : undefined;
+  const cursor = tool?.kind === 'background' ? 'move' : tool?.kind === 'area' || tool?.kind === 'cut' || levelling ? 'crosshair' : hovered && !hovered.locked ? 'move' : undefined;
   const isPosterDoc = doc.settings.product === 'poster';
   const canPrev = !isPosterDoc && index > COVER_INDEX;
   const canNext = index < doc.spreads.length - 1;
 
   return (
-    <div className="canvas-wrap">
+    <div className={`canvas-wrap ${rulers ? 'with-rulers' : ''}`} ref={outerRef}>
     <div className="canvas" ref={wrapRef}>
-      <div className="canvas-inner" style={{ minWidth: Math.max(totalW + 120, totalW + 2 * pad), minHeight: Math.max((g.height + 2 * b) * scale + 72, (g.height + 2 * b) * scale + 2 * pad) }}>
+      <div className="canvas-inner" style={{ minWidth: `max(100%, ${Math.max(totalW + 120, totalW + 2 * pad)}px)`, minHeight: `max(100%, ${Math.max((g.height + 2 * b) * scale + 72, (g.height + 2 * b) * scale + 2 * pad)}px)` }}>
         {!isPosterDoc && (
           <button className="nav-arrow" disabled={!canPrev} onClick={() => useEditor.getState().goToSpread(index - 1)} title="Previous (←)">
             <Icon name="left" size={20} />
           </button>
         )}
         <div className="canvas-spread">
-          <SpreadView settings={doc.settings} style={doc.style} spreadCount={spreadCount} index={index} surface={surface} scale={scale} assets={assets} grade={doc.grade} hiddenElementId={editingText}>
+          <SpreadView settings={doc.settings} style={doc.style} spreadCount={spreadCount} index={index} surface={shown} scale={scale} assets={assets} grade={compare === 'book' ? undefined : doc.grade} hiddenElementId={editingText}>
             <Pasteboard pad={pad} />
             {showGuides && <Guides g={g} scale={scale} />}
+            {(showGuides || guideDrag) && (
+              <GuideLines doc={doc} index={index} surfaceId={surface.id} g={g} scale={scale} pad={pad} drag={guideDrag} live={!tool && !cropId && !editingText && !swapSource} onGrab={(gd, e) => dragGuide(e, gd.axis, gd)} />
+            )}
             {cropEl && cropAsset && <CropGhost el={cropEl} scale={scale} offset={b} assetId={cropAsset.id} asset={cropAsset} />}
             {tool?.kind === 'background' && bg && bgAsset && <BgGhost bg={bg} g={g} asset={bgAsset} scale={scale} />}
             {tool?.kind === 'cut' && (() => {
@@ -799,7 +930,8 @@ export function Canvas() {
               </>
             )}
             {marquee && <div className="marquee" style={{ left: (marquee.x + b) * scale, top: (marquee.y + b) * scale, width: marquee.w * scale, height: marquee.h * scale }} />}
-            {selected && !editingText && multiEls.length <= 1 && <SelectionBox el={selected} scale={scale} offset={b} cropping={cropId === selected.id} />}
+            {selected && !editingText && multiEls.length <= 1 && <SelectionBox el={selected} scale={scale} offset={b} cropping={cropId === selected.id} fine={levelling || !!cropEl?.tiltDeg} />}
+            {horizon && <HorizonLine {...horizon} scale={scale} offset={b} />}
             {surface.locked && <div className="lock-veil" title="Locked: regeneration and layout changes leave it untouched" />}
             {editingText && <TextEditor surface={surface} elementId={editingText} scale={scale} offset={b} onDone={() => setEditingText(null)} />}
             <div
@@ -814,6 +946,7 @@ export function Canvas() {
                 gestureRef.current = null;
                 setMarquee(null);
                 setSwapDrag(null);
+                setHorizon(null);
                 useEditor.getState().cancelGesture();
               }}
               onDoubleClick={onDoubleClick}
@@ -848,6 +981,11 @@ export function Canvas() {
       )}
       {menu && <ContextMenu target={menu} onClose={() => setMenu(null)} onEditText={(id) => setEditingText(id)} />}
     </div>
+    {rulers && (
+      <Rulers wrapRef={outerRef} scrollRef={wrapRef} pageRef={overlayRef} pad={pad} bleed={b} scale={scale}
+        span={multiEls.length > 1 ? unionBounds(multiEls) : selected ? elementBounds(selected) : null}
+        onStart={(axis, e) => dragGuide(e, axis)} />
+    )}
     {/* Tool bars sit at the bottom of the visible canvas, outside the scrolling area, so zooming
         and scrolling never move them off screen. */}
     {(swapSource || (cropEl && cropAsset) || tool) && (
@@ -881,7 +1019,7 @@ function CutOverlay({ el, asset, scale, offset, draft, mode }: { el: ImageElemen
   const d = draft?.points && draft.points.length > 1 ? draft.points.map((q, i) => `${i ? 'L' : 'M'}${(q.x * scale).toFixed(1)} ${(q.y * scale).toFixed(1)}`).join(' ') : null;
   return (
     <>
-      <div className="cut-ghost"><ElementView el={{ ...el, mask: undefined, borderMm: 0, opacity: 1 }} scale={scale} offset={offset} asset={asset} thumbSize="m" /></div>
+      <div className="cut-ghost"><ElementView el={{ ...el, mask: undefined, borderMm: 0, opacity: 1, softEdge: undefined, photoShadow: undefined }} scale={scale} offset={offset} asset={asset} thumbSize="m" /></div>
       <div className="cut-frame" style={frameStyle(el, scale, offset)}>
         <svg width="100%" height="100%" style={{ overflow: 'visible' }}>
           {d && <path d={d + (mode === 'keep' ? '' : ' Z')} className={`cut-draft cut-${mode}`} />}
@@ -993,12 +1131,25 @@ function MultiBox({ els, scale, offset }: { els: Element[]; scale: number; offse
   return <div className="multi-box" style={{ left: (r.x + offset) * scale, top: (r.y + offset) * scale, width: r.w * scale, height: r.h * scale }} />;
 }
 
-function SelectionBox({ el, scale, offset, cropping }: { el: Element; scale: number; offset: number; cropping: boolean }) {
+function SelectionBox({ el, scale, offset, cropping, fine }: { el: Element; scale: number; offset: number; cropping: boolean; fine?: boolean }) {
   return (
     <div className={`selection ${el.locked ? 'selection-locked' : ''} ${cropping ? 'selection-crop' : ''}`} style={frameStyle(el, scale, offset)}>
       {/* Rule-of-thirds guide while cropping. */}
-      {cropping && <div className="crop-grid"><i /><i /><i /><i /></div>}
+      {cropping && <div className={`crop-grid ${fine ? 'crop-grid-fine' : ''}`}><i /><i /><i /><i /></div>}
     </div>
+  );
+}
+
+/** The line being drawn along a horizon (or up a wall). */
+function HorizonLine({ from, to, scale, offset }: { from: Pt; to: Pt; scale: number; offset: number }) {
+  const at = (p: Pt) => ({ x: (p.x + offset) * scale, y: (p.y + offset) * scale });
+  const [a, z] = [at(from), at(to)];
+  return (
+    <svg className="horizon-line" width="100%" height="100%" aria-hidden>
+      <line x1={a.x} y1={a.y} x2={z.x} y2={z.y} />
+      <circle cx={a.x} cy={a.y} r={4} />
+      <circle cx={z.x} cy={z.y} r={4} />
+    </svg>
   );
 }
 
@@ -1006,20 +1157,24 @@ function SelectionBox({ el, scale, offset, cropping }: { el: Element; scale: num
 function bgExtents(bg: BackgroundImage, g: SurfaceGeometry, asset: PhotoAsset): Rect {
   if (bg.fit === 'contain') return backgroundBox(bg, g, asset);
   const area = backgroundArea(g);
-  const p = imagePlacement(area, { w: asset.widthPx, h: asset.heightPx }, bg.crop, 'cover');
+  const p = imagePlacement(area, photoSize(asset, bg), bg.crop, 'cover', bg.tiltDeg);
   return { x: area.x + p.x, y: area.y + p.y, w: p.w, h: p.h };
 }
 
 /** While moving the background: the whole photo, faint where it runs off the sheet, and its outline. */
 function BgGhost({ bg, g, asset, scale }: { bg: BackgroundImage; g: SurfaceGeometry; asset: PhotoAsset; scale: number }) {
   const r = bgExtents(bg, g, asset);
+  const contain = bg.fit === 'contain';
+  const area = contain ? r : backgroundArea(g);
+  const placed = contain ? imagePlacement(area, photoSize(asset, bg), { cx: 0.5, cy: 0.5, zoom: 1 }, 'contain', bg.tiltDeg) : { ...r, x: r.x - area.x, y: r.y - area.y };
+  const pose = photoPose(area, placed, bg);
   const style = { left: (r.x + g.bleed) * scale, top: (r.y + g.bleed) * scale, width: r.w * scale, height: r.h * scale };
   return (
     <>
       <div className="crop-ghost bg-ghost" style={{ inset: 0 }}>
-        <img src={thumbUrl(asset.id, 'm')} alt="" draggable={false} style={style} />
+        <img src={thumbUrl(asset.id, 'm')} alt="" draggable={false} style={poseCss(pose, scale, { x: -g.bleed - area.x, y: -g.bleed - area.y })} />
       </div>
-      <div className="bg-outline" style={style} />
+      <div className="bg-outline" style={{ ...style, transform: contain || !bg.tiltDeg ? undefined : `rotate(${bg.tiltDeg}deg)` }} />
     </>
   );
 }
@@ -1129,15 +1284,19 @@ const CROP_EDGES: CropHandle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
  * the photo stays still — and small round handles on the whole photo's corners to scale it.
  */
 function CropHandles({ el, asset, scale, offset }: { el: ImageElement; asset: PhotoAsset; scale: number; offset: number }) {
-  const { box, placement } = elementPlacement(el, asset);
-  const x0 = (box.x + placement.x) * scale;
-  const y0 = (box.y + placement.y) * scale;
-  const w = placement.w * scale;
-  const h = placement.h * scale;
+  const { box, placement: p } = elementPlacement(el, asset);
+  const tilt = el.tiltDeg ?? 0;
+  // The whole photo's outline and corners, turned with it when it has been levelled.
+  const mid = { x: box.w / 2, y: box.h / 2 };
+  const centre = turnPoint({ x: p.x + p.w / 2, y: p.y + p.h / 2 }, tilt, mid);
+  const at = (c: string) => {
+    const q = turnPoint({ x: c.includes('e') ? p.x + p.w : p.x, y: c.includes('s') ? p.y + p.h : p.y }, tilt, mid);
+    return { x: (box.x + q.x) * scale, y: (box.y + q.y) * scale };
+  };
   return (
     <div className="handles" style={frameStyle(el, scale, offset)}>
-      <div className="crop-outline" style={{ left: x0, top: y0, width: w, height: h }} />
-      {([['nw', x0, y0], ['ne', x0 + w, y0], ['sw', x0, y0 + h], ['se', x0 + w, y0 + h]] as const).map(([c, x, y]) => (
+      <div className="crop-outline" style={{ left: (box.x + centre.x - p.w / 2) * scale, top: (box.y + centre.y - p.h / 2) * scale, width: p.w * scale, height: p.h * scale, transform: tilt ? `rotate(${tilt}deg)` : undefined }} />
+      {(['nw', 'ne', 'sw', 'se'] as const).map((c) => ({ c, ...at(c) })).map(({ c, x, y }) => (
         <div key={c} className={`handle crop-handle crop-handle-${c}`} data-handle={`cropzoom-${c}`} style={{ left: x, top: y }} title="Drag to make the photo bigger or smaller" />
       ))}
       {CROP_EDGES.map((c) => <div key={c} className={`cropbox-handle cropbox-${c}`} data-handle={`cropbox-${c}`} title="Drag to crop (Shift keeps the shape)" />)}
@@ -1148,7 +1307,7 @@ function CropHandles({ el, asset, scale, offset }: { el: ImageElement; asset: Ph
 const CROP_RATIOS: { id: string; label: string; ratio: (a: PhotoAsset, el: ImageElement) => number | null }[] = [
   { id: 'free', label: 'Free', ratio: () => null },
   { id: 'frame', label: 'Keep shape', ratio: (_a, el) => el.widthMm / el.heightMm },
-  { id: 'original', label: 'Original', ratio: (a) => a.widthPx / a.heightPx },
+  { id: 'original', label: 'Original', ratio: (a, el) => photoSize(a, el).w / photoSize(a, el).h },
   { id: '1:1', label: 'Square', ratio: () => 1 },
   { id: '4:5', label: '4 : 5', ratio: () => 4 / 5 },
   { id: '3:4', label: '3 : 4', ratio: () => 3 / 4 },
@@ -1159,13 +1318,16 @@ const CROP_RATIOS: { id: string; label: string; ratio: (a: PhotoAsset, el: Image
 /** Floating controls while cropping: shape, zoom, fill/fit, reset, cancel, done — and the print resolution. */
 function CropToolbar({ el, asset, surfaceId, ratio, onRatio }: { el: ImageElement; asset: PhotoAsset; surfaceId: string; ratio: number | null; onRatio: (r: number | null) => void }) {
   const doc = useEditor((s) => s.doc)!;
+  const levelling = useEditor((s) => s.levelling);
   const { run, gesture, endGesture, setCrop, cancelCrop } = useEditor.getState();
+  const tilt = el.tiltDeg ?? 0;
+  const level = (deg: number) => (d: BookDocument) => editPhotos(d, surfaceId, [el.id], (x) => tiltImage(x, deg));
   const [shape, setShape] = useState('free');
   const [landscape, setLandscape] = useState(el.widthMm >= el.heightMm);
   const box = innerBox(el);
-  const img = { w: asset.widthPx, h: asset.heightPx };
+  const img = photoSize(asset, el);
   const setZoom = (z: number, live: boolean) => {
-    const crop = zoomCropAt(box, img, el.crop, el.fit, z / (el.crop.zoom || 1), { x: box.w / 2, y: box.h / 2 });
+    const crop = zoomCropAt(box, img, el.crop, el.fit, z / (el.crop.zoom || 1), { x: box.w / 2, y: box.h / 2 }, undefined, el.tiltDeg);
     if (live) gesture((d) => updateElement(d, surfaceId, el.id, { crop }));
     else run('Zoom photo', (d) => updateElement(d, surfaceId, el.id, { crop }));
   };
@@ -1182,36 +1344,51 @@ function CropToolbar({ el, asset, surfaceId, ratio, onRatio }: { el: ImageElemen
   const dpi = Math.round(effectiveDpi(el, asset));
   const dpiClass = dpi >= doc.settings.minDpiWarning ? 'ok' : dpi >= doc.settings.minDpiError ? 'warn' : 'error';
   return (
-    <div className="crop-toolbar" onPointerDown={(e) => e.stopPropagation()}>
-      <select className="crop-shape" value={shape} onChange={(e) => pick(e.target.value)} aria-label="Crop shape" title="Crop to a shape; the crop box keeps it while you drag">
-        {CROP_RATIOS.map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}
-      </select>
-      {rotatable && (
-        <button className="icon-btn" title={landscape ? 'Make it portrait' : 'Make it landscape'} onClick={() => {
-          setLandscape(!landscape);
-          pick(shape, !landscape);
-        }}>
-          <Icon name="rotate" size={14} />
-        </button>
-      )}
-      <button className="icon-btn" title="Zoom out (−)" onClick={() => setZoom(Math.max(1, el.crop.zoom / 1.15), false)}>−</button>
-      <input
-        type="range" min={1} max={5} step={0.01} value={el.crop.zoom} aria-label="Photo zoom"
-        onChange={(e) => setZoom(Number(e.target.value), true)}
-        onPointerUp={() => endGesture('Zoom photo')}
-        onKeyUp={() => endGesture('Zoom photo')}
-      />
-      <button className="icon-btn" title="Zoom in (+)" onClick={() => setZoom(Math.min(5, el.crop.zoom * 1.15), false)}>+</button>
-      <span className="crop-pct">{Math.round(el.crop.zoom * 100)}%</span>
-      <span className={`dpi dpi-${dpiClass}`} title="Print resolution at this crop">{dpi} DPI</span>
-      <div className="seg seg-compact">
-        <button className={el.fit === 'cover' ? 'on' : ''} onClick={() => run('Fill frame', (d) => updateElement(d, surfaceId, el.id, { fit: 'cover' }))} title="Fill the frame (crops the photo)">Fill</button>
-        <button className={el.fit === 'contain' ? 'on' : ''} onClick={() => run('Fit whole photo', (d) => updateElement(d, surfaceId, el.id, { fit: 'contain' }))} title="Show the whole photo">Fit</button>
+    <div className="crop-toolbar crop-tools" onPointerDown={(e) => e.stopPropagation()}>
+      <div className="crop-row">
+        <select className="crop-shape" value={shape} onChange={(e) => pick(e.target.value)} aria-label="Crop shape" title="Crop to a shape; the crop box keeps it while you drag">
+          {CROP_RATIOS.map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}
+        </select>
+        {rotatable && (
+          <button className="icon-btn" title={landscape ? 'Make the crop portrait' : 'Make the crop landscape'} onClick={() => {
+            setLandscape(!landscape);
+            pick(shape, !landscape);
+          }}>
+            <Icon name="swap" size={14} />
+          </button>
+        )}
+        <span className="crop-slider" title="Zoom (+ and −, or scroll)">
+          <button className="icon-btn" title="Zoom out (−)" onClick={() => setZoom(Math.max(1, el.crop.zoom / 1.15), false)}><Icon name="minus" size={13} /></button>
+          <input
+            type="range" min={1} max={5} step={0.01} value={el.crop.zoom} aria-label="Photo zoom"
+            onChange={(e) => setZoom(Number(e.target.value), true)}
+            onPointerUp={() => endGesture('Zoom photo')}
+            onKeyUp={() => endGesture('Zoom photo')}
+          />
+          <button className="icon-btn" title="Zoom in (+)" onClick={() => setZoom(Math.min(5, el.crop.zoom * 1.15), false)}><Icon name="plus" size={13} /></button>
+          <span className="crop-pct">{Math.round(el.crop.zoom * 100)}%</span>
+        </span>
+        <span className="crop-slider" title="Level the photo ([ and ] for half a degree; double-click for 0°)">
+          <Icon name="horizon" size={15} />
+          <input type="range" min={-MAX_TILT} max={MAX_TILT} step={0.1} value={tilt} aria-label="Level"
+            onChange={(e) => gesture(level(Number(e.target.value)))} onPointerUp={() => endGesture('Level photo')} onKeyUp={() => endGesture('Level photo')} onDoubleClick={() => run('Level photo', level(0))} />
+          <span className="crop-pct">{tilt.toFixed(1)}°</span>
+        </span>
+        <button className={`btn btn-small ${levelling ? 'btn-on' : ''}`} aria-pressed={levelling} title="Draw a line along something that should be level, or upright" onClick={() => useEditor.setState({ levelling: !levelling })}>Draw horizon</button>
+        <button className="icon-btn" title="Turn the photo left" onClick={() => run('Turn photo left', (d) => editPhotos(d, surfaceId, [el.id], (x) => turnImage(x, -1)))}><Icon name="rotate-left" size={14} /></button>
+        <button className="icon-btn" title="Turn the photo right" onClick={() => run('Turn photo right', (d) => editPhotos(d, surfaceId, [el.id], (x) => turnImage(x, 1)))}><Icon name="rotate" size={14} /></button>
       </div>
-      <button className="btn btn-small btn-ghost" onClick={() => run('Reset crop', (d) => updateElement(d, surfaceId, el.id, { crop: defaultCrop(asset) }))}>Reset</button>
-      <button className="btn btn-small btn-ghost" onClick={cancelCrop} title="Undo this crop (Esc)">Cancel</button>
-      <button className="btn btn-small btn-primary" onClick={() => setCrop(null)} title="Keep this crop (Enter)">Done</button>
-      {ratio === null && <span className="crop-tip muted">Drag the photo · drag the box's edges to crop · scroll to zoom</span>}
+      <div className="crop-row">
+        <span className="crop-tip muted">{levelling ? 'Drag along the horizon, or up the side of a building' : ratio === null ? 'Drag the photo to move it, or the box’s edges to crop' : ''}</span>
+        <span className={`dpi dpi-${dpiClass}`} title="Print resolution at this crop">{dpi} DPI</span>
+        <div className="seg seg-compact">
+          <button className={el.fit === 'cover' ? 'on' : ''} onClick={() => run('Fill frame', (d) => updateElement(d, surfaceId, el.id, { fit: 'cover' }))} title="Fill the frame (crops the photo)">Fill</button>
+          <button className={el.fit === 'contain' ? 'on' : ''} onClick={() => run('Fit whole photo', (d) => updateElement(d, surfaceId, el.id, { fit: 'contain' }))} title="Show the whole photo">Fit</button>
+        </div>
+        <button className="btn btn-small btn-ghost" onClick={() => run('Reset crop', (d) => updateElement(d, surfaceId, el.id, { crop: mirrorCrop(defaultCrop(asset), el), tiltDeg: undefined }))}>Reset</button>
+        <button className="btn btn-small btn-ghost" onClick={cancelCrop} title="Undo this crop (Esc)">Cancel</button>
+        <button className="btn btn-small btn-primary" onClick={() => setCrop(null)} title="Keep this crop (Enter)">Done</button>
+      </div>
     </div>
   );
 }
@@ -1250,7 +1427,7 @@ function CropGhost({ el, scale, offset, assetId, asset }: { el: ImageElement; sc
         src={thumbUrl(assetId, 'm')}
         alt=""
         draggable={false}
-        style={{ left: (box.x + placement.x) * scale, top: (box.y + placement.y) * scale, width: placement.w * scale, height: placement.h * scale }}
+        style={poseCss(photoPose(box, placement, el), scale, { x: -box.x, y: -box.y })}
       />
     </div>
   );

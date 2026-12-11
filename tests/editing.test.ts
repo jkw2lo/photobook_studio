@@ -8,7 +8,7 @@ import sharp from 'sharp';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   addBackBlurb, addPhotoAt, addShapeAt, addTextAt, alignElements, applyCoverTemplate, autoAdjust, backBlurbElement, createBook, createPoster,
-  distributeElements, duplicateElements, elementBounds, elementsInRect, expandGroups, generatePoster, gradeChainMatrix, gradeColor, gradeFromPreset,
+  distributeElements, duplicateElements, elementBounds, elementsInRect, expandGroups, generatePoster, gradeSteps, gradeColor, gradeFromPreset,
   groupElements, moveElements, relayoutPoster, removeSpineText, reorderElements, setSpineText, spineTextElement, swapFramePhotos, ungroupElements,
   updateElement, type BookDocument, type ImageElement, type PhotoAsset,
 } from '../src/core';
@@ -112,10 +112,14 @@ describe('per-photo adjustments', () => {
   it('chain the photo’s adjustment with the document grade', () => {
     const own = { ...gradeFromPreset('none'), brightness: 30, preset: 'custom' };
     const bw = gradeFromPreset('bw');
-    const { m, o } = gradeChainMatrix([own, bw]);
+    const steps = gradeSteps([own, bw]);
+    expect(steps).toHaveLength(1); // one sum, however many grades
+    const step = steps[0];
+    if (step.kind !== 'matrix') throw new Error('not a matrix');
+    const { m, o } = step;
     const px = [0.8, 0.2, 0.2].map((_, i) => m[i * 3] * 0.8 + m[i * 3 + 1] * 0.2 + m[i * 3 + 2] * 0.2 + o[i]);
     expect(px[0]).toBeCloseTo(px[2], 6); // still black & white
-    expect(gradeChainMatrix([undefined, undefined]).m).toEqual([1, 0, 0, 0, 1, 0, 0, 0, 1]);
+    expect(gradeSteps([undefined, undefined])).toEqual([]);
   });
 
   it('auto-enhance lifts dark photos, calms bright ones and neutralises a cast', () => {

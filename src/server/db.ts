@@ -391,6 +391,11 @@ export class Store {
     if (patch.tags !== undefined) this.db.prepare(`UPDATE assets SET tags = ? WHERE id = ?`).run(JSON.stringify(patch.tags), id);
   }
 
+  /** When a photo was taken, for files that don't say. */
+  setCapturedAt(id: string, capturedAt: string) {
+    this.db.prepare(`UPDATE assets SET captured_at = ? WHERE id = ? AND captured_at IS NULL`).run(capturedAt, id);
+  }
+
   updateAnalysis(id: string, analysis: object) {
     this.db.prepare(`UPDATE assets SET analysis = ? WHERE id = ?`).run(JSON.stringify(analysis), id);
   }

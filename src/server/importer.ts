@@ -84,6 +84,14 @@ export class Importer {
     return job;
   }
 
+  /** Import particular files. */
+  startFiles(projectId: string, files: string[]): ImportJob {
+    for (const f of files) this.store.undismissFolder(projectId, f);
+    const job = this.newJob(projectId, 'import', files);
+    this.enqueue(job, () => this.run(job, false, undefined, files));
+    return job;
+  }
+
   /**
    * Re-read the project's linked folders: add new photos, follow moved ones, and drop photos whose
    * file is gone — unless they're on a page (`inUse`), where they stay and show as missing.
@@ -130,11 +138,11 @@ export class Importer {
   }
 
   /** `finish` runs after every file is read, before the job reports done. */
-  private async run(job: ImportJob, recursive: boolean, finish?: () => void) {
+  private async run(job: ImportJob, recursive: boolean, finish?: () => void, only?: string[]) {
     this.jobState.set(job.id, { before: new Set(this.store.projectAssetRows(job.projectId).map((r) => r.id)), added: new Map() });
     try {
-      const files: string[] = [];
-      for (const folder of job.folders) {
+      const files: string[] = [...(only ?? [])];
+      for (const folder of only ? [] : job.folders) {
         if (!existsSync(folder)) {
           if (job.kind === 'sync') continue;
           throw new Error(`Folder not found: ${folder}`);

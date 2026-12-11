@@ -1,10 +1,12 @@
 import type { BookDocument, Element, ImageElement, PhotoAsset, Spread } from './model';
 import { isPrintable, pageSafeRect, pageTrimRect, sideOfX, type PageSide } from './book';
-import { containsRect, effectiveDpi, elementBounds, elementPlacement, intersects } from './geometry';
+import { containsRect, effectiveDpi, elementBounds, elementPlacement, intersects, turnPoint } from './geometry';
+import { mirrorCrop } from './photoEdits';
 import { spineTextAllowed } from './cover';
 import { binding, pageCountOf, printer } from './printers';
 import { COVER_INDEX, coverGeometry, posterGeometry, type SurfaceGeometry } from './surface';
-import { spreadPagesLabel } from './generator';
+import { CAPTION_PLACEHOLDER, STORY_PLACEHOLDER, spreadPagesLabel } from './generator';
+import { LOREM } from './pageAddons';
 import { backgroundFrame } from './background';
 
 // Print preflight. Pure and fast enough to run on every edit.
@@ -14,11 +16,14 @@ export type Severity = 'error' | 'warning' | 'info';
 export interface PreflightIssue {
   id: string;
   severity: Severity;
-  code: 'missing-photo' | 'empty-frame' | 'low-dpi' | 'inside-cover' | 'bleed-gap' | 'near-trim' | 'binding' | 'off-page' | 'page-count' | 'spine' | 'cover';
+  code: 'missing-photo' | 'empty-frame' | 'low-dpi' | 'inside-cover' | 'bleed-gap' | 'near-trim' | 'binding' | 'off-page' | 'page-count' | 'spine' | 'cover' | 'placeholder';
   message: string;
   spreadIndex?: number;
   elementId?: string;
 }
+
+/** Words a layout or page design put there for you to replace. */
+const PLACEHOLDERS = new Set([CAPTION_PLACEHOLDER, STORY_PLACEHOLDER, LOREM]);
 
 const EPS = 0.25; // mm tolerance for "touching" an edge
 
@@ -78,6 +83,7 @@ export function preflight(doc: BookDocument, assets: Map<string, PhotoAsset>): P
       const outerEdges = edgeDistances(bounds, trim, side);
 
       if (el.type === 'text') {
+        if (PLACEHOLDERS.has(el.text)) add('warning', 'placeholder', `“${el.text.length > 40 ? `${el.text.slice(0, 38)}…` : el.text}” is placeholder text. Write your own, or delete it.`);
         if (crossesSpine) add('warning', 'binding', 'Text crosses the binding and will be split by the fold.');
         else if (distanceToSpine(bounds, W) < s.bindingZoneMm) add('warning', 'binding', 'Text is close to the binding and may be hard to read.');
         if (!(bounds.x >= safe.x - EPS && bounds.y >= safe.y - EPS && bounds.x + bounds.w <= safe.x + safe.w + EPS && bounds.y + bounds.h <= safe.y + safe.h + EPS)) {
@@ -128,7 +134,8 @@ function checkImage(
   const W = doc.settings.trimWidthMm;
   if (interior && el.xMm < W && el.xMm + el.widthMm > W && Math.abs(el.rotationDeg) < 0.01 && asset.analysis) {
     const { box, placement } = elementPlacement(el, asset);
-    const salX = el.xMm + box.x + placement.x + asset.analysis.saliencyX * placement.w;
+    const sal = mirrorCrop({ cx: asset.analysis.saliencyX, cy: asset.analysis.saliencyY, zoom: 1 }, el);
+    const salX = el.xMm + box.x + turnPoint({ x: placement.x + sal.cx * placement.w, y: placement.y + sal.cy * placement.h }, el.tiltDeg ?? 0, { x: box.w / 2, y: box.h / 2 }).x;
     if (Math.abs(salX - W) < doc.settings.bindingZoneMm) {
       add('warning', 'binding', `The main subject of ${asset.fileName} falls in the binding. Pan the crop sideways.`);
     }

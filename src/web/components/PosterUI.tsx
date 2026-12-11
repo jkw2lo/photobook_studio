@@ -10,7 +10,6 @@ import { ColorInput } from './ColorInput';
 import { Icon } from './Icon';
 import { BackgroundImageField } from './BackgroundImageField';
 import { PatternField } from './PatternField';
-import { PosterTemplates } from './PosterTemplates';
 
 /** Sensible first settings for a sheet: spacing and border scaled to its size. */
 export function initialCollageSettings(doc: BookDocument, usable: number): CollageSettings {

@@ -1,6 +1,6 @@
 import { memo, useId, useMemo, type CSSProperties, type ReactNode } from 'react';
 import {
-  COVER_INDEX, archGeometry, backgroundFrame, displayText, gradeHex, patternPath, type SurfacePattern, gradeSurfaceColours, pageGrades, textLayers, type TextLayer, elementPlacement, geometryFor, gradeChainSvg, gradientLine, isNeutralChain, isNeutralGrade, maskPath, pageNumberRect,
+  COVER_INDEX, archGeometry, backgroundFrame, displayText, gradeHex, patternPath, type SurfacePattern, gradeSurfaceColours, pageGrades, textLayers, type TextLayer, elementPlacement, geometryFor, affineSvg, gradeSteps, gradientCss, gradientLine, gradientStops, photoDetail, photoPose, softEdgeMm, vignetteCss, vignetteStops, washCss, washesOf, hexRgb, isNeutralChain, isNeutralGrade, maskPath, pageNumberRect,
   roleStyle, shapePath, type BookSettings, type BookStyle, type ColorGrade, type Element, type Gradient, type ImageElement, type PhotoAsset,
   type ShapeElement, type Spread, type TextElement, type CalendarElement, calendarLayout, calendarMark, mapPath, MM_PER_PT,
 } from '../../core';
@@ -48,16 +48,12 @@ export const SpreadView = memo(function SpreadView({ settings, style, spreadCoun
     <div className="spread" style={{ width: px(g.width + 2 * b), height: px(g.height + 2 * b), background: isCover ? bg : undefined }}>
       {graded && (
         <svg width="0" height="0" style={{ position: 'absolute' }} aria-hidden>
-          <filter id={filterId} colorInterpolationFilters="sRGB">
-            <feColorMatrix type="matrix" values={gradeChainSvg(chain)} />
-          </filter>
+          <GradeFilter id={filterId} chain={chain} scale={scale} />
         </svg>
       )}
       {whole.length > 0 && (
         <svg width="0" height="0" style={{ position: 'absolute' }} aria-hidden>
-          <filter id={bgFilterId} colorInterpolationFilters="sRGB">
-            <feColorMatrix type="matrix" values={gradeChainSvg(whole)} />
-          </filter>
+          <GradeFilter id={bgFilterId} chain={whole} scale={scale} />
         </svg>
       )}
       {!isCover &&
@@ -150,6 +146,86 @@ function CalendarView({ el, scale, style }: { el: CalendarElement; scale: number
   );
 }
 
+/**
+ * A grade as an SVG filter: its colour steps, then how crisp or soft it is. The exporters take the
+ * same steps over the pixels (server/photo.ts).
+ */
+export function GradeFilter({ id, chain, scale }: { id: string; chain: (ColorGrade | undefined)[]; scale: number }) {
+  const steps = gradeSteps(chain);
+  const detail = photoDetail(chain);
+  return (
+    <filter id={id} colorInterpolationFilters="sRGB">
+      {/* A filter with nothing in it hides the picture: a grade may only draw over the photo. */}
+      {!steps.length && <feOffset result="g" />}
+      {steps.map((st, i) => (st.kind === 'matrix' ? <feColorMatrix key={i} type="matrix" values={affineSvg(st)} result="g" /> : (
+        <feComponentTransfer key={i} result="g">
+          <feFuncR type="table" tableValues={st.values.join(' ')} />
+          <feFuncG type="table" tableValues={st.values.join(' ')} />
+          <feFuncB type="table" tableValues={st.values.join(' ')} />
+        </feComponentTransfer>
+      )))}
+      {detail && 'blurMm' in detail && (
+        <>
+          <feGaussianBlur in="g" stdDeviation={detail.blurMm * scale} result="b" />
+          {/* Over the sharp picture, so the photo's own edges don't fade out. */}
+          <feMerge><feMergeNode in="g" /><feMergeNode in="b" /></feMerge>
+        </>
+      )}
+      {detail && 'amount' in detail && (
+        <>
+          <feGaussianBlur in="g" stdDeviation={detail.radiusMm * scale} result="b" />
+          <feComposite in="g" in2="b" operator="arithmetic" k1={0} k2={1 + detail.amount} k3={-detail.amount} k4={0} />
+        </>
+      )}
+    </filter>
+  );
+}
+
+type Pose = ReturnType<typeof photoPose>;
+
+/** CSS for a photo placed by `pose`, inside something whose top-left is at `from` (box-local mm). */
+export function poseCss(pose: Pose, scale: number, from = { x: 0, y: 0 }): CSSProperties {
+  const turned = pose.rotateDeg ? `rotate(${pose.rotateDeg}deg)` : '';
+  const mirrored = pose.scaleX < 0 || pose.scaleY < 0 ? `scale(${pose.scaleX}, ${pose.scaleY})` : '';
+  return {
+    left: (pose.cx - pose.w / 2 - from.x) * scale,
+    top: (pose.cy - pose.h / 2 - from.y) * scale,
+    width: pose.w * scale,
+    height: pose.h * scale,
+    transform: [turned, mirrored].filter(Boolean).join(' ') || undefined,
+  };
+}
+
+/** Edges that fade away over `px` pixels. */
+function softEdgeCss(px: number): CSSProperties {
+  const ramp = (dir: string) => `linear-gradient(to ${dir}, transparent, #000 ${px}px, #000 calc(100% - ${px}px), transparent)`;
+  const mask = `${ramp('right')}, ${ramp('bottom')}`;
+  return { maskImage: mask, maskComposite: 'intersect', WebkitMaskImage: mask, WebkitMaskComposite: 'source-in' } as CSSProperties;
+}
+
+/**
+ * Colour drawn over a photo (a gradient, a vignette), across what shows of it (`dest`). When the
+ * photo doesn't cover that — it's see-through, or shown whole at an angle — it's cut to the photo.
+ */
+function PhotoOverlay({ css, opacity, blend, cut, pose, dest, scale }: { css: string; opacity: number; blend?: string; cut: { src: string | null } | null; pose: Pose; dest: { x: number; y: number; w: number; h: number }; scale: number }) {
+  const mixBlendMode = blend as CSSProperties['mixBlendMode'];
+  if (!cut) return <div className="el-wash" aria-hidden style={{ inset: 0, background: css, opacity, mixBlendMode }} />;
+  // A window placed exactly as the photo is, with the gradient put back upright inside it.
+  const c = { x: dest.x + dest.w / 2 - pose.cx, y: dest.y + dest.h / 2 - pose.cy };
+  const r = (-pose.rotateDeg * Math.PI) / 180;
+  const x = (c.x * Math.cos(r) - c.y * Math.sin(r)) * pose.scaleX;
+  const y = (c.x * Math.sin(r) + c.y * Math.cos(r)) * pose.scaleY;
+  const mask = cut.src ? `url("${cut.src}")` : undefined;
+  return (
+    <div className="el-wash" aria-hidden style={{ ...poseCss(pose, scale, dest), overflow: 'hidden', opacity, mixBlendMode, ...(mask ? { maskImage: mask, maskSize: '100% 100%', WebkitMaskImage: mask, WebkitMaskSize: '100% 100%' } : {}) }}>
+      <div style={{
+        position: 'absolute', left: (pose.w / 2 + x - dest.w / 2) * scale, top: (pose.h / 2 + y - dest.h / 2) * scale, width: dest.w * scale, height: dest.h * scale,
+        transform: `scale(${pose.scaleX}, ${pose.scaleY}) rotate(${-pose.rotateDeg}deg)`, background: css,
+      }} />
+    </div>
+  );
+}
+
 function ImageView({ el, scale, style, asset, thumbSize, filter, grade, surfaceGrade }: { el: ImageElement; scale: number; style: CSSProperties; asset?: PhotoAsset; thumbSize: 's' | 'm'; filter?: string; grade?: ColorGrade; surfaceGrade?: ColorGrade }) {
   // A photo with its own adjustments gets its own filter: its adjustment, then the document's grade.
   const ownId = `adj${useId().replace(/:/g, '')}`;
@@ -158,39 +234,50 @@ function ImageView({ el, scale, style, asset, thumbSize, filter, grade, surfaceG
   // A photo cut to a shape or to text: clip the frame to that outline (borders don't apply).
   const clip = el.mask ? maskPath(el.mask, el.widthMm * scale, el.heightMm * scale) : null;
   const border = clip ? 0 : el.borderMm;
-  const frameStyle: CSSProperties = {
-    ...style,
+  const clipPath = clip ? `path(${clip.evenOdd ? 'evenodd, ' : ''}'${clip.d}')` : undefined;
+  const sh = el.photoShadow && el.photoShadow.opacity > 0 && (border > 0 || (el.assetId && asset)) ? el.photoShadow : undefined;
+  const look: CSSProperties = {
     background: border > 0 ? el.borderColor : undefined,
     opacity: el.opacity,
-    clipPath: clip ? `path(${clip.evenOdd ? 'evenodd, ' : ''}'${clip.d}')` : undefined,
+    filter: sh ? `drop-shadow(${sh.dxMm * scale}px ${sh.dyMm * scale}px ${(sh.blurMm * scale) / 2}px ${hexToRgba(sh.color, sh.opacity)})` : undefined,
   };
+  // The shadow falls outside the frame, so the frame can't clip; its photo area still does. A
+  // cut-out's clip would cut its own shadow off, so that goes on the photo area instead.
+  const frameStyle: CSSProperties = sh ? { ...style, ...look, overflow: 'visible' } : { ...style, ...look, clipPath };
+  const print = border > 0 && !sh ? 'el-print' : '';
   if (!el.assetId || !asset) {
     return (
-      <div className={`el el-image el-empty ${border > 0 ? 'el-print' : ''}`} style={frameStyle}>
+      <div className={`el el-image el-empty ${print}`} style={frameStyle}>
         {el.assetId && !asset ? <span>Photo not in library</span> : <span>Drop a photo here</span>}
       </div>
     );
   }
-  const { box, placement } = elementPlacement(clip ? { ...el, borderMm: 0 } : el, asset);
+  const { box, placement, visible } = elementPlacement(clip ? { ...el, borderMm: 0 } : el, asset);
+  const pose = photoPose(box, placement, el);
+  // What shows of it (all of the box, unless the photo is shown whole).
+  const dest = visible?.dest ?? { x: 0, y: 0, w: box.w, h: box.h };
+  const soft = softEdgeMm(el, dest) * scale;
+  const chain = [el.adjust, surfaceGrade, grade];
+  const washes = washesOf(chain);
+  const corners = vignetteStops(chain);
+  const src = thumbUrl(asset.id, thumbSize);
+  const cutout = !!asset.analysis?.transparent;
+  const cut = cutout ? { src } : el.fit === 'contain' && el.tiltDeg ? { src: null } : null;
+  const photo = (
+    <div className="el-image-inner" style={{ left: (box.x + dest.x) * scale, top: (box.y + dest.y) * scale, width: dest.w * scale, height: dest.h * scale, ...(soft ? softEdgeCss(soft) : {}) }}>
+      <img src={src} alt={asset.fileName} draggable={false} decoding="async" loading={thumbSize === 's' ? 'lazy' : 'eager'} style={{ ...poseCss(pose, scale, dest), filter }} />
+      {washes.map((w, i) => <PhotoOverlay key={i} css={washCss(w)} opacity={w.opacity} blend={w.blend} cut={cut} pose={pose} dest={dest} scale={scale} />)}
+      {corners && <PhotoOverlay css={vignetteCss(corners)} opacity={1} cut={cut} pose={pose} dest={dest} scale={scale} />}
+    </div>
+  );
   return (
-    <div className={`el el-image ${border > 0 ? 'el-print' : ''}`} style={frameStyle}>
+    <div className={`el el-image ${print}`} style={frameStyle}>
       {own && (
         <svg width="0" height="0" style={{ position: 'absolute' }} aria-hidden>
-          <filter id={ownId} colorInterpolationFilters="sRGB">
-            <feColorMatrix type="matrix" values={gradeChainSvg([el.adjust, surfaceGrade, grade])} />
-          </filter>
+          <GradeFilter id={ownId} chain={chain} scale={scale} />
         </svg>
       )}
-      <div className="el-image-inner" style={{ left: box.x * scale, top: box.y * scale, width: box.w * scale, height: box.h * scale }}>
-        <img
-          src={thumbUrl(asset.id, thumbSize)}
-          alt={asset.fileName}
-          draggable={false}
-          decoding="async"
-          loading={thumbSize === 's' ? 'lazy' : 'eager'}
-          style={{ left: placement.x * scale, top: placement.y * scale, width: placement.w * scale, height: placement.h * scale, filter }}
-        />
-      </div>
+      {sh && clipPath ? <div style={{ position: 'absolute', inset: 0, clipPath }}>{photo}</div> : photo}
       {asset.missing && <div className="el-badge el-badge-error">Missing original</div>}
     </div>
   );
@@ -210,13 +297,16 @@ const PatternLayer = memo(function PatternLayer({ pattern, w, h, bleed, scale }:
   );
 });
 
-/** SVG <linearGradient> across a w × h box, matching the PDF's gradient line. */
-function GradientDef({ id, gradient, w, h }: { id: string; gradient: Gradient; w: number; h: number }) {
+/** An SVG gradient across a w × h box, as CSS and the PDF draw it. */
+export function GradientDef({ id, gradient, w, h }: { id: string; gradient: Gradient; w: number; h: number }) {
+  const stops = gradientStops(gradient).map((s) => <stop key={s.at} offset={s.at} stopColor={s.color} />);
+  if (gradient.radial) {
+    return <radialGradient id={id} gradientUnits="userSpaceOnUse" cx={0} cy={0} r={1} gradientTransform={`translate(${w / 2} ${h / 2}) scale(${w * Math.SQRT1_2} ${h * Math.SQRT1_2})`}>{stops}</radialGradient>;
+  }
   const l = gradientLine(gradient.angleDeg, w, h);
   return (
     <linearGradient id={id} gradientUnits="userSpaceOnUse" x1={l.x1} y1={l.y1} x2={l.x2} y2={l.y2}>
-      <stop offset="0" stopColor={gradient.from} />
-      <stop offset="1" stopColor={gradient.to} />
+      {stops}
     </linearGradient>
   );
 }
@@ -267,23 +357,26 @@ export function textCss(el: TextElement, scale: number): CSSProperties {
 }
 
 export function hexToRgba(hex: string, alpha: number): string {
-  const x = hex.replace('#', '');
-  const full = x.length === 3 ? x.split('').map((c) => c + c).join('') : x.padEnd(6, '0');
-  const [r, g, b] = [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16) || 0);
+  const [r, g, b] = hexRgb(hex);
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
-/** Letter effects (gradient fill, outline, shadow) for straight text, on an inner span so the box
+/** Letter effects (gradient fill, outline) for straight text, on an inner span so the box
  * background stays separate. Outlines are drawn under the fill, as in the PDF. */
 function letterCss(el: TextElement, scale: number): CSSProperties {
-  const css: CSSProperties = { display: 'block', minHeight: '100%' };
+  const css: CSSProperties = { display: 'block' };
   if (el.gradient) {
-    css.backgroundImage = `linear-gradient(${el.gradient.angleDeg}deg, ${el.gradient.from}, ${el.gradient.to})`;
+    // Only as big as the words, so all of the gradient's colours show in them.
+    css.width = 'fit-content';
+    css.maxWidth = '100%';
+    css.marginLeft = el.align === 'left' && !el.vertical ? undefined : 'auto';
+    css.marginRight = el.align === 'right' && !el.vertical ? undefined : 'auto';
+    css.backgroundImage = gradientCss(el.gradient);
     css.WebkitBackgroundClip = 'text';
     css.backgroundClip = 'text';
     css.color = 'transparent';
   }
-  if (el.strokeWidthMm) {
+  if (el.strokeWidthMm && !el.gradient) {
     css.WebkitTextStroke = `${el.strokeWidthMm * scale}px ${el.strokeColor ?? '#000000'}`;
     css.paintOrder = 'stroke fill';
   }
@@ -310,10 +403,14 @@ function TextView({ el, scale, style }: { el: TextElement; scale: number; style:
   const text = displayText(el);
   const pad = (el.paddingMm ?? 0) * scale;
   const skew = el.skewDeg ? `skewX(${-el.skewDeg}deg)` : undefined;
+  const layers = textLayers(el);
+  // Gradient letters are see-through with the gradient behind them, so their outline would show on
+  // top of it: draw that as one more copy underneath instead.
+  if (el.gradient && el.strokeWidthMm) layers.push({ dxMm: 0, dyMm: 0, color: el.strokeColor ?? '#000000', opacity: 1, strokeMm: el.strokeWidthMm, blurMm: 0 });
   return (
     <div className="el el-text" style={{ ...style, ...css, textAlign: el.vertical ? 'center' : css.textAlign, opacity: el.opacity }}>
-      {textLayers(el).map((layer, i) => <span key={i} aria-hidden style={{ ...layerCss(layer, scale, pad), transform: [skew, layerCss(layer, scale, pad).transform].filter(Boolean).join(' ') || undefined }}>{text}</span>)}
-      <span style={{ ...letterCss(el, scale), position: 'relative', transform: skew }}>{text}</span>
+      {layers.map((layer, i) => <span key={i} aria-hidden style={{ ...layerCss(layer, scale, pad), transform: [skew, layerCss(layer, scale, pad).transform].filter(Boolean).join(' ') || undefined }}>{text}</span>)}
+      <span style={{ display: 'block', minHeight: '100%', position: 'relative', transform: skew }}><span style={letterCss(el, scale)}>{text}</span></span>
     </div>
   );
 }

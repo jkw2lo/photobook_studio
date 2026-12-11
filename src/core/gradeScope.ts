@@ -1,5 +1,6 @@
 import type { ColorGrade, Element, Gradient, Spread } from './model';
 import { gradeColor, isNeutralGrade } from './grade';
+import { mapGradient } from './photoLook';
 
 // Where a grade applies. A grade for "photos only" changes the photos and nothing else; a grade for
 // the whole page also recolours the background (colour and photo), text, shapes and calendars. Those
@@ -22,7 +23,7 @@ export function gradeHex(hex: string, grades: ColorGrade[]): string {
 
 function gradeElement(el: Element, grades: ColorGrade[]): Element {
   const c = (hex: string) => gradeHex(hex, grades);
-  const grad = (g: Gradient | undefined) => g && { ...g, from: c(g.from), to: c(g.to) };
+  const grad = (g: Gradient | undefined) => g && mapGradient(g, c);
   switch (el.type) {
     case 'text':
       return {
@@ -39,7 +40,7 @@ function gradeElement(el: Element, grades: ColorGrade[]): Element {
     case 'calendar':
       return { ...el, color: c(el.color), accent: c(el.accent) };
     default:
-      return { ...el, borderColor: c(el.borderColor) };
+      return { ...el, borderColor: c(el.borderColor), ...(el.photoShadow ? { photoShadow: { ...el.photoShadow, color: c(el.photoShadow.color) } } : {}) };
   }
 }
 
@@ -52,7 +53,7 @@ export function gradeSurfaceColours(surface: Spread, styleBackground: string, gr
   return {
     ...surface,
     background: c(surface.background ?? styleBackground),
-    pattern: p && { ...p, color: c(p.color), gradient: p.gradient && { ...p.gradient, from: c(p.gradient.from), to: c(p.gradient.to) } },
+    pattern: p && { ...p, color: c(p.color), gradient: p.gradient && mapGradient(p.gradient, c) },
     elements: surface.elements.map((e) => gradeElement(e, grades)),
   };
 }
