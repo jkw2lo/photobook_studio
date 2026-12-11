@@ -118,6 +118,7 @@ export function adjustPhotos(doc: BookDocument, spreadId: string, ids: string[],
       const a = typeof adjust === 'function' ? adjust(e as ImageElement) : adjust;
       if (a) e.adjust = a;
       else delete e.adjust;
+      delete e.designed;
     }
   });
 }
@@ -129,7 +130,11 @@ export function adjustPhotos(doc: BookDocument, spreadId: string, ids: string[],
  */
 export function keepPhotoEdits(before: Element[], after: Element[]): Element[] {
   const edits = new Map<string, ImageElement>();
-  for (const e of before) if (e.type === 'image' && e.assetId && photoEdited(e) && !edits.has(e.assetId)) edits.set(e.assetId, e);
+  for (const was of before) {
+    if (was.type !== 'image' || !was.assetId || edits.has(was.assetId)) continue;
+    const e = was.designed ? { ...was, adjust: undefined, photoShadow: undefined } : was;
+    if (photoEdited(e)) edits.set(was.assetId, e);
+  }
   if (!edits.size) return after;
   const same = new Set(before.map((e) => e.id));
   return after.map((e) => {
@@ -137,6 +142,8 @@ export function keepPhotoEdits(before: Element[], after: Element[]): Element[] {
     if (!from || e.type !== 'image') return e;
     const next: ImageElement = { ...e };
     if (from.adjust && !e.adjust) next.adjust = from.adjust;
+    // Your colours, under the shading a cover design needs for its words.
+    else if (from.adjust && e.designed) next.adjust = { ...from.adjust, wash: from.adjust.wash ?? e.adjust?.wash, art: from.adjust.art ?? e.adjust?.art };
     if (from.softEdge && !e.softEdge) next.softEdge = from.softEdge;
     if (from.photoShadow && !e.photoShadow) next.photoShadow = from.photoShadow;
     if (from.tiltDeg && !e.tiltDeg) next.tiltDeg = from.tiltDeg;

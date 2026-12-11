@@ -143,6 +143,8 @@ class PdfWriter {
     this.wholePage = pageGrades([surfaceGrade, this.grade]);
     for (const el of elements) {
       if (!intersects(elementBounds(el), area)) continue;
+      // Words the layout suggested, not yet typed over.
+      if (el.type === 'text' && el.placeholder) continue;
       pdf.save();
       // Element frame: translate to its centre, rotate, then work in element-local mm (top-left origin).
       pdf.translate(mmToPt(el.xMm + el.widthMm / 2 - area.x), mmToPt(el.yMm + el.heightMm / 2 - area.y));

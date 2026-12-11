@@ -1,9 +1,9 @@
 import { memo, useEffect, useId, useState } from 'react';
 import {
-  GRADE_PRESETS, GRADIENT_PRESETS, NO_GRADE, adjustPhotos, autoAdjust, findSurface, gradeColor, gradeFromPreset, gradientCss, isNeutralGrade, setSurfaceGrade, vignetteCss, vignetteStops, washCss, washesOf,
-  type BookDocument, type ColorGrade, type ImageElement, type PhotoAsset, type PhotoWash, type WashBlend,
+  ART_EFFECTS, GRADE_PRESETS, GRADIENT_PRESETS, INK_SETS, artEffect, bookInks, newArt, NO_GRADE, adjustPhotos, autoAdjust, findSurface, gradeColor, gradeFromPreset, gradientCss, isNeutralGrade, setSurfaceGrade, vignetteCss, vignetteStops, washCss, washesOf,
+  type BookDocument, type ColorGrade, type PhotoArt, type ImageElement, type PhotoAsset, type PhotoWash, type WashBlend,
 } from '../../core';
-import { thumbUrl } from '../api';
+import { photoUrl } from '../api';
 import { useEditor } from '../store';
 import { ColorInput } from './ColorInput';
 import { GradientFields } from './DesignPanel';
@@ -29,7 +29,7 @@ const LookThumb = memo(function LookThumb({ grade, asset }: { grade: ColorGrade;
   return (
     <span className="look-thumb">
       <svg width="0" height="0" style={{ position: 'absolute' }} aria-hidden><GradeFilter id={id} chain={[grade]} scale={1} /></svg>
-      <img src={thumbUrl(asset.id, 's')} alt="" loading="lazy" style={{ filter: isNeutralGrade(grade) ? undefined : `url(#${id})` }} />
+      <img src={photoUrl(asset.id, 's', grade.art)} alt="" loading="lazy" style={{ filter: isNeutralGrade(grade) ? undefined : `url(#${id})` }} />
       {washesOf([grade]).map((w, i) => <i key={i} style={{ background: washCss(w), opacity: w.opacity, mixBlendMode: w.blend }} />)}
       {corners && <i style={{ background: vignetteCss(corners) }} />}
     </span>
@@ -42,10 +42,10 @@ function GradePresets({ value, asset, onPick }: { value: ColorGrade; asset?: Pho
     <div className="grade-presets">
       {GRADE_PRESETS.map((p) => {
         const g = gradeFromPreset(p.id);
-        const on = value.preset === p.id || (p.id === 'none' && isNeutralGrade(value));
+        const on = value.preset === p.id || (p.id === 'none' && isNeutralGrade({ ...value, art: undefined }));
         return (
-          <button key={p.id} className={`grade-preset ${on ? 'on' : ''}`} aria-pressed={on} onClick={() => onPick(p.id === 'none' ? undefined : g, p.name)} title={p.name}>
-            {asset ? <LookThumb grade={g} asset={asset} /> : (
+          <button key={p.id} className={`grade-preset ${on ? 'on' : ''}`} aria-pressed={on} onClick={() => onPick(p.id === 'none' && !value.art ? undefined : { ...g, art: value.art }, p.name)} title={p.name}>
+            {asset ? <LookThumb grade={{ ...g, art: value.art }} asset={asset} /> : (
               <span className="grade-swatch">{SWATCH.map((c, i) => <i key={i} style={{ background: `rgb(${gradeColor(g, c).join(',')})` }} />)}</span>
             )}
             <span className="small">{p.name}</span>
@@ -200,6 +200,87 @@ function GradeGradient({ value, apply, label }: { value: ColorGrade; apply: Appl
   );
 }
 
+// ---- art ----------------------------------------------------------------------------------------------
+
+/** Redraw photos as cut paper, prints, colour fields…, each shown on the photo itself. */
+function ArtControls({ value, asset, apply, label }: { value: ColorGrade; asset?: PhotoAsset; apply: Apply; label: string }) {
+  const style = useEditor((s) => s.doc!.style);
+  const { run } = useEditor.getState();
+  const art = value.art;
+  const effect = artEffect(art?.id);
+  // Redrawing takes a moment, so a slider shows where it is at once and the photo follows on letting go.
+  const [held, setHeld] = useState<Partial<PhotoArt>>({});
+  useEffect(() => setHeld({}), [art]);
+  const set = (next: PhotoArt | undefined): ColorGrade => ({ ...value, art: next, preset: 'custom' });
+  const change = (name: string, patch: Partial<PhotoArt>) => art && run(name, (d) => apply(d, set({ ...art, ...patch })));
+  const slider = (key: 'size' | 'colors' | 'strength' | 'angleDeg', name: string, min: number, max: number, step: number, at: number, unit = '') => {
+    const v = held[key] ?? at;
+    const done = () => held[key] !== undefined && held[key] !== at && change(`${effect!.name}: ${name.toLowerCase()}`, { [key]: held[key] });
+    return (
+      <label className="slider">
+        <span>{name}</span>
+        <input type="range" min={min} max={max} step={step} value={v} aria-label={name} onChange={(e) => setHeld((h) => ({ ...h, [key]: Number(e.target.value) }))} onPointerUp={done} onKeyUp={done} onBlur={done} />
+        <output className="set">{key === 'strength' ? Math.round(v * 100) : v}{unit}</output>
+      </label>
+    );
+  };
+  const sets = [{ id: 'book', name: 'This book’s colours', inks: bookInks(style) }, ...INK_SETS];
+  const same = (a?: string[], b?: string[]) => a?.join().toLowerCase() === b?.join().toLowerCase();
+  return (
+    <div className="stack tight art">
+      <div className="section-title">Turn it into art</div>
+      <div className="grade-presets">
+        {ART_EFFECTS.map((e) => {
+          const on = art?.id === e.id;
+          const look: ColorGrade = { ...NO_GRADE, art: newArt(e.id, style) };
+          return (
+            <button key={e.id} className={`grade-preset ${on ? 'on' : ''}`} aria-pressed={on} title={e.hint} onClick={() => run(on ? `Take ${e.name.toLowerCase()} off ${label}` : `${e.name}: ${label}`, (d) => apply(d, set(on ? undefined : newArt(e.id, style))))}>
+              {asset ? <LookThumb grade={look} asset={asset} /> : <span className="grade-swatch" />}
+              <span className="small">{e.name}</span>
+            </button>
+          );
+        })}
+      </div>
+      {art && effect && (
+        <>
+          {effect.inks && (
+            <div className="field">
+              <span>{effect.inks === 2 ? 'Ink and paper' : 'Inks'}</span>
+              <div className="ink-sets">
+                {effect.inks === 'own' && <button className={`ink-set ${art.inks ? '' : 'on'}`} title="The photo’s own colours" onClick={() => change('Own colours', { inks: undefined })}>Photo</button>}
+                {sets.map((x) => (
+                  <button key={x.id} className={`ink-set ${same(art.inks, x.inks) ? 'on' : ''}`} title={x.name} aria-label={x.name} onClick={() => change(`Inks: ${x.name}`, { inks: x.inks })}>
+                    {(effect.inks === 2 ? [x.inks[0], x.inks[x.inks.length - 1]] : x.inks).map((c) => <i key={c} style={{ background: c }} />)}
+                  </button>
+                ))}
+              </div>
+              {art.inks && (
+                <div className="ink-row">
+                  {art.inks.map((c, i) => (effect.inks === 2 && i > 0 && i < art.inks!.length - 1 ? null : (
+                    <ColorInput key={i} value={c} label="Ink" apply={(d, hex) => apply(d, set({ ...art, inks: art.inks!.map((x, j) => (j === i ? hex : x)) }))} />
+                  )))}
+                  {effect.inks === 2 && <button className="btn btn-small" title="Ink where the paper was, and paper where the ink was" onClick={() => change('Swap ink and paper', { inks: [...art.inks!].reverse() })}><Icon name="swap" /> Swap</button>}
+                </div>
+              )}
+            </div>
+          )}
+          {slider('size', effect.size, 0, 100, 1, art.size ?? 50)}
+          {effect.colors && slider('colors', 'Colours', 2, 10, 1, art.colors ?? 6)}
+          {effect.angle && (effect.id === 'halftone' || effect.id === 'lines' ? slider('angleDeg', 'Angle', -90, 90, 5, art.angleDeg ?? 0, '°') : (
+            <div className="seg seg-wide" role="radiogroup" aria-label="Direction">
+              {([[0, effect.id === 'sliced' ? 'Upright strips' : 'Across'], [90, effect.id === 'sliced' ? 'Level strips' : 'Up and down']] as const).map(([deg, name]) => (
+                <button key={deg} role="radio" aria-checked={(art.angleDeg ?? 0) === deg} className={(art.angleDeg ?? 0) === deg ? 'on' : ''} onClick={() => change(name, { angleDeg: deg })}>{name}</button>
+              ))}
+            </div>
+          ))}
+          {slider('strength', 'Strength', 0.1, 1, 0.05, art.strength ?? 1, '%')}
+          <button className="link small" onClick={() => run(`Remove ${effect.name.toLowerCase()}`, (d) => apply(d, set(undefined)))}>Back to the photo</button>
+        </>
+      )}
+    </div>
+  );
+}
+
 // ---- before and after --------------------------------------------------------------------------------
 
 /** Hold to see the photo(s) without this colour. */
@@ -258,6 +339,7 @@ export function GradeControls({ surfaceId }: { surfaceId?: string } = {}) {
       <div className="btn-grid">
         <InvertButton value={grade} apply={apply} label={whole} />
       </div>
+      <ArtControls value={grade} asset={first ? assets.get(first.assetId!) : undefined} apply={apply} label={`${whole} photos`} />
       <GradeGradient value={grade} apply={apply} label={`${whole} photos`} />
       <GradeSliders value={grade} apply={apply} label="Grade" />
       {!isNeutralGrade(grade) && <button className="link small" onClick={() => run('Reset colour', (d) => apply(d, undefined))}>Reset the {whole}’s colour</button>}
@@ -291,6 +373,7 @@ export function PhotoAdjustControls({ photos, spreadId }: { photos: ImageElement
         <button className={`btn btn-small ${bw ? 'btn-on' : ''}`} aria-pressed={bw} onClick={() => run(bw ? 'Colour photo' : `Black & white ${label}`, (d) => apply(d, { ...value, mono: bw ? undefined : 'bw', preset: 'custom' }))}>Black & white</button>
         <InvertButton value={value} apply={apply} label={label} />
       </div>
+      <ArtControls value={value} asset={asset} apply={apply} label={label} />
       <GradeGradient value={value} apply={apply} label={label} />
       <GradeSliders value={value} apply={apply} label={n > 1 ? 'Photos' : 'Photo'} />
       <div className="section-title">Use on other photos</div>

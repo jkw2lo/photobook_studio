@@ -1,8 +1,9 @@
+import { artFile } from './art';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { existsSync, statSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
-import { API_VERSION, SCHEMA_VERSION, UnknownSizeError, createBook, createPoster, posterSize, migrateDocument, type BookDocument, type PhotoAnalysis, type PhotoAsset, cleanOptions, newId, type ImageElement, type SavedPhoto, type SavedTemplate } from '../core';
+import { cleanArt, API_VERSION, SCHEMA_VERSION, UnknownSizeError, createBook, createPoster, posterSize, migrateDocument, type BookDocument, type PhotoAnalysis, type PhotoAsset, cleanOptions, newId, type ImageElement, type SavedPhoto, type SavedTemplate } from '../core';
 import { Store, projectDuplicates, toPhotoAsset, type AssetRow } from './db';
 import { Importer, isInside, resolveFolder, scanFolder } from './importer';
 import { listTemplates, saveTemplates } from './templates';
@@ -200,6 +201,25 @@ export function createApp(dataDir: string, opts: { staticDir?: string; devWebUrl
     if (!path) throw new HttpError(404, 'No thumbnail');
     res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
     res.sendFile(path);
+  }));
+
+  // A photo with an effect on it (cut paper, halftone…), at thumbnail size.
+  app.get('/api/assets/:id/art', wrap(async (req, res) => {
+    let fx: unknown;
+    try {
+      fx = JSON.parse(String(req.query.fx ?? ''));
+    } catch {
+      throw new HttpError(400, 'Unknown effect');
+    }
+    const art = cleanArt(fx);
+    if (!art) throw new HttpError(400, 'Unknown effect');
+    const size = (req.query.size === 'm' ? 'm' : 's') as ThumbSize;
+    // Shapes and dots need more pixels than a photo does to look clean, even small.
+    const path = existingThumb(dataDir, P(req).id, 'm');
+    if (!path) throw new HttpError(404, 'No thumbnail');
+    const made = await artFile(path, art, size === 'm' ? 1400 : 640, path.endsWith('.webp'));
+    res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
+    res.sendFile(made.path);
   }));
 
   // ---- text outlines (photos cut to the shape of a word)

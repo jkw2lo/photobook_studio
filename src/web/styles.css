@@ -185,6 +185,9 @@ input[type='checkbox'] { accent-color: var(--accent); width: 15px; height: 15px;
 .el-wash { position: absolute; pointer-events: none; }
 .el-image-inner img { position: absolute; max-width: none; display: block; }
 .el-empty { display: flex; align-items: center; justify-content: center; background: repeating-linear-gradient(-45deg, rgba(0, 0, 0, 0.04) 0 8px, rgba(0, 0, 0, 0.08) 8px 16px); border: 1px dashed rgba(0, 0, 0, 0.3); color: rgba(0, 0, 0, 0.45); font-size: 11px; text-align: center; }
+/* Suggested words: pale while editing, and gone wherever you see the finished thing. */
+.canvas .el-placeholder, .navigator .el-placeholder, .overview .el-placeholder { opacity: 0.45 !important; }
+.flip .el-placeholder, .mock-art .el-placeholder { display: none; }
 .el-text { white-space: pre-wrap; overflow-wrap: break-word; overflow: visible; }
 .el-badge { position: absolute; left: 4px; top: 4px; font-size: 10px; padding: 1px 5px; border-radius: 3px; }
 .el-badge-error { background: var(--error); color: #fff; }
@@ -1054,3 +1057,13 @@ input[type='checkbox'] { accent-color: var(--accent); width: 15px; height: 15px;
 .colour-bar { position: sticky; top: -14px; z-index: 3; display: flex; align-items: stretch; gap: 6px; margin: 0 -14px; padding: 8px 14px; background: var(--panel); }
 .colour-bar .colour-scope { flex: 1; min-width: 0; }
 .colour-bar .btn { flex: none; align-self: center; }
+
+.placeholder-note { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 10px; border-radius: 7px; background: var(--panel-3); font-size: 11.5px; color: var(--muted); }
+
+.ink-sets { display: flex; flex-wrap: wrap; gap: 5px; }
+.ink-set { display: flex; align-items: center; justify-content: center; min-width: 34px; height: 24px; padding: 0 6px; overflow: hidden; border: 1.5px solid var(--line); border-radius: 6px; background: var(--panel-2); color: var(--text); font-size: 11px; cursor: pointer; }
+.ink-set:has(i) { padding: 0; }
+.ink-set i { flex: 1; min-width: 12px; height: 100%; }
+.ink-set:hover { border-color: var(--muted); }
+.ink-set.on { border-color: var(--accent); }
+.ink-row { display: flex; align-items: center; gap: 6px; margin-top: 6px; }

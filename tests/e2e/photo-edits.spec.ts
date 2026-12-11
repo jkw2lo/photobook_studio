@@ -209,3 +209,40 @@ test('level, colour and copy a photo’s look, with gradients on photos and word
   await page.locator('.modal').getByRole('button', { name: 'Export PDFs' }).click();
   await expect(page.locator('.export-result').first()).toContainText('Interior · Verified', { timeout: 60_000 });
 });
+
+test('turn a photo into art, and dress the book in a coffee-table cover', async ({ page, request }) => {
+  const id = await makeBook(request, 'E2E Art');
+  await openDrafted(page, id);
+  const at = await centre(page, '.canvas .el-image');
+  await page.mouse.click(at.x, at.y);
+  await page.locator('.inspector .binder-tabs').getByRole('tab', { name: 'Colour' }).click();
+  const art = page.locator('.inspector .art');
+  const src = () => page.locator('.canvas .el-image img').first().getAttribute('src');
+  const before = await src();
+  await art.locator('.grade-preset', { hasText: 'Screen print' }).click();
+  await expect.poll(src).toContain('/art?');
+  // It really loads, at a size worth looking at.
+  await expect.poll(() => page.locator('.canvas .el-image img').first().evaluate((i) => (i as HTMLImageElement).complete && (i as HTMLImageElement).naturalWidth)).toBeGreaterThan(600);
+  await art.getByRole('button', { name: 'Bauhaus' }).click();
+  await expect.poll(src).toContain(encodeURIComponent('#d8352a'));
+  // Only this photo, and one step to undo.
+  expect(await page.locator('.canvas .el-image img').evaluateAll((els) => els.filter((e) => e.getAttribute('src')!.includes('/art?')).length)).toBe(1);
+  await art.getByRole('button', { name: 'Back to the photo' }).click();
+  await expect.poll(src).toBe(before);
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(src).toContain('/art?');
+
+  await page.keyboard.press('Escape');
+  await page.locator('.navigator').getByText('Cover', { exact: true }).click();
+  await page.locator('.inspector .section-cards').getByRole('tab', { name: 'Layout' }).click();
+  await page.locator('.inspector .binder-tabs').getByRole('tab', { name: 'Cover' }).click();
+  const covers = page.locator('.cover-template');
+  await expect(covers.filter({ hasText: 'Cloth & plate' }).locator('.front-cover')).toBeVisible({ timeout: 15_000 });
+  await covers.filter({ hasText: 'Cloth & plate' }).click();
+  await expect(page.locator('.canvas .pattern-layer')).toBeVisible();
+  await covers.filter({ hasText: 'Halftone' }).click();
+  await expect(page.locator('.canvas .el-image img').first()).toHaveAttribute('src', /\/art\?.*halftone/);
+  await page.getByRole('button', { name: 'Export PDF' }).first().click();
+  await page.locator('.modal').getByRole('button', { name: 'Export PDFs' }).click();
+  await expect(page.locator('.export-result').nth(1)).toContainText('Cover · Verified', { timeout: 90_000 });
+});

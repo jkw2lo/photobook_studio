@@ -1,9 +1,10 @@
 import type { BookDocument, Element, ImageElement, ShapeElement, Spread } from './model';
 import { isPrintable, pageBleedRect, pageTrimRect, type PageSide } from './book';
-import { gradeFromPreset } from './grade';
+import { NO_GRADE, gradeFromPreset } from './grade';
 import { makeShapeElement, pageOfElement } from './layout';
 import { DEFAULT_ACCENT } from './styles';
 import { newId } from './random';
+import { artEffect, newArt } from './art';
 import { mixColor } from './typography';
 
 // Page decorations: what makes a book template look like itself beyond its colours — tape on the
@@ -11,7 +12,7 @@ import { mixColor } from './typography';
 // pages only (never on text pages, locked spreads or photos that run off the page), and everything
 // they add or change is marked `decor`, so it can be taken off again cleanly.
 //
-// Kinds: tape · prints · arches · rounded · circles · ovals · keyline · corners · block · film · bw · pattern:<id>
+// Kinds: tape · prints · arches · rounded · circles · ovals · keyline · corners · block · film · bw · pattern:<id> · art:<id>
 
 /** What can be done to the photos themselves (one at a time). */
 export const PHOTO_FINISHES = ['tape', 'prints', 'arches', 'rounded', 'circles', 'ovals', 'corners'];
@@ -46,7 +47,10 @@ export function undecorateSpread(doc: BookDocument, spread: Spread): Spread {
     .filter((e) => !(e.decor && e.type === 'shape'))
     .map((e): Element => {
       if (!e.decor || e.type !== 'image') return e;
-      const { decor: _d, mask, groupId, ...rest } = e;
+      const { decor: _d, mask, groupId, ...kept } = e;
+      // An effect a template put on goes with it.
+      const { adjust: _a, designed: _s, ...plain } = kept;
+      const rest = e.designed ? plain : kept;
       const card = groupId ? cards.get(groupId) : undefined;
       // A print's card is where the whole frame was.
       const frame = card?.shadow ? { xMm: card.xMm, yMm: card.yMm, widthMm: card.widthMm, heightMm: card.heightMm, rotationDeg: card.rotationDeg } : {};
@@ -76,6 +80,7 @@ function decorateSpread(doc: BookDocument, spread: Spread, index: number, kinds:
   const next: Spread = { ...spread };
   let allInside = true;
   let photoPage = false;
+  let anyPhoto = false;
 
   for (const side of ['left', 'right'] as const) {
     if (!isPrintable(index, side, n) || !isPhotoPage(spread, side)) {
@@ -88,6 +93,7 @@ function decorateSpread(doc: BookDocument, spread: Spread, index: number, kinds:
     if (bleeds || !all.length) allInside = false;
 
     if (photos.length) photoPage = true;
+    if (all.some((e) => e.assetId)) anyPhoto = true;
 
     for (const el of photos) {
       const short = Math.min(el.widthMm, el.heightMm);
@@ -142,6 +148,14 @@ function decorateSpread(doc: BookDocument, spread: Spread, index: number, kinds:
     const depth = Math.max(4, Math.min(8, doc.style.marginTopMm - 3, doc.style.marginBottomMm - 3));
     const strip = (y: number) => shape({ x: -b, y, w: s.trimWidthMm * 2 + 2 * b, h: depth + b }, mixColor(doc.style.textColor, bg, 0.75), { shape: 'film' });
     behind.push(strip(-b), strip(s.trimHeightMm - depth));
+  }
+  // Every third spread, its biggest photo becomes art, facing the others as they were.
+  const art = kinds.find((k) => k.startsWith('art:'))?.slice(4);
+  if (artEffect(art) && index % 3 === 1 && anyPhoto) {
+    const free = spread.elements.filter((e): e is ImageElement => e.type === 'image' && !!e.assetId && !e.locked && !e.adjust);
+    const big = free.reduce<ImageElement | undefined>((b, e) => (!b || e.widthMm * e.heightMm > b.widthMm * b.heightMm ? e : b), undefined);
+    const el = big && (around.get(big.id)?.el ?? big);
+    if (big && el) around.set(big.id, { ...around.get(big.id), el: { ...el, decor: true, designed: true, adjust: { ...NO_GRADE, preset: 'custom', art: newArt(art!, doc.style) } } });
   }
   const pattern = kinds.find((k) => k.startsWith('pattern:'));
   if (pattern && photoPage && !spread.pattern) {

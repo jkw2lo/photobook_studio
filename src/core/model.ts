@@ -12,7 +12,7 @@ export const SCHEMA_VERSION = 3 as const;
  * Bumped whenever the client/server contract changes. The page compares it with the running
  * server's and warns when they differ (e.g. the page was rebuilt but the server wasn't restarted).
  */
-export const API_VERSION = 11;
+export const API_VERSION = 13;
 
 export type ID = string;
 
@@ -188,6 +188,8 @@ export interface ImageElement extends ElementBase {
   softEdge?: number;
   /** A soft shadow behind the photo (follows a cut-out's outline). */
   photoShadow?: PhotoShadow;
+  /** Its shading and shadow came with a cover design, so they stay with the design, not the photo. */
+  designed?: boolean;
 }
 
 export interface PhotoShadow {
@@ -231,6 +233,9 @@ export interface Gradient {
 
 export type TextRole = 'title' | 'subtitle' | 'heading' | 'caption' | 'body' | 'quote' | 'label';
 
+/** 'paper' and 'onAccent' read on dark photos and on the accent colour. */
+export type TextTone = 'text' | 'muted' | 'accent' | 'paper' | 'onAccent';
+
 export interface TextElement extends ElementBase {
   type: 'text';
   text: string;
@@ -272,6 +277,12 @@ export interface TextElement extends ElementBase {
   outline2?: { color: string; widthMm: number };
   /** Slant the letters (degrees; positive leans right, like italics). */
   skewDeg?: number;
+  /** Which of its page layout's texts this is (headline, caption…): its words come back when the page is laid out again. */
+  slot?: string;
+  /** Words suggested by the layout. Shown while editing, but not printed until you type over them. */
+  placeholder?: boolean;
+  /** Colour by its part in the theme, in place of its style's (so it follows theme changes). */
+  tone?: TextTone;
   /** Filled in automatically: the table of contents' chapter titles or their page numbers. */
   auto?: 'toc' | 'toc-pages';
   /** 0–1, the whole box (text, background, outline, shadow). Missing = 1. */
@@ -400,6 +411,8 @@ export interface GenerationSettings {
   fillers?: 'text' | 'blank';
   /** What captions say: the photos' dates (missing), a placeholder to type over, or a paragraph to write. */
   captionText?: 'date' | 'write' | 'long';
+  /** Fill the layouts' places for words with placeholders to type over. */
+  headlines?: boolean;
 }
 
 /** What words a book has with its photos: none, dates, a line to write, or a paragraph to write. */
@@ -441,6 +454,8 @@ export interface BookTemplateOptions {
   /** A title page for every chapter. */
   chapterPages: boolean;
   captions: CaptionChoice;
+  /** Placeholders for headlines and captions in the page layouts (they don't print until typed over). */
+  headlines?: boolean;
 }
 
 export interface GenerationRecord {
@@ -524,6 +539,8 @@ export interface ColorGrade {
   duotone?: { dark: string; light: string; amount: number };
   /** A gradient of colour laid over the photo. */
   wash?: PhotoWash;
+  /** Redrawn as cut paper, a halftone, a colour field… (see core/art), before its colours are graded. */
+  art?: PhotoArt;
   /** Tint shadows-to-highlights through a single colour (black & white, sepia). */
   mono?: 'bw' | 'sepia';
   /** A negative: every colour turned to its opposite (white becomes black), after everything else. */
@@ -534,6 +551,21 @@ export interface ColorGrade {
 }
 
 export type WashBlend = 'normal' | 'multiply' | 'screen' | 'overlay' | 'soft-light';
+
+/** A photo turned into something else. */
+export interface PhotoArt {
+  /** Which effect (see core/art). */
+  id: string;
+  /** 0–100: how large its dots, strips or shapes are. */
+  size?: number;
+  /** Colours it's printed in, dark to light (missing = the photo's own). */
+  inks?: string[];
+  /** How many colours to boil the photo down to. */
+  colors?: number;
+  angleDeg?: number;
+  /** 0–1: how much of the effect to show over the photo. Missing = all of it. */
+  strength?: number;
+}
 
 export interface PhotoWash {
   gradient: Gradient;

@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import {
-  BACK_PAGES, COVER_TEMPLATES, FRONT_PAGES, MIX_PAGES, PATTERNS, TEMPLATES, mixFromStyle, pageAddon,
+  ART_EFFECTS, BACK_PAGES, FRONT_PAGES, MIX_PAGES, PATTERNS, TEMPLATES, mixFromStyle, pageAddon,
   type BookTemplateOptions, type CaptionChoice, type LayoutMix, type MixAmount, type MixPageId, type SavedTemplate,
 } from '../../core';
-import { CAPTION_CHOICES } from './BookTemplates';
+import { CAPTION_CHOICES, CoverOptions } from './BookTemplates';
 import { CollageDiagram } from './CollageControls';
 import { Icon } from './Icon';
 import { TemplateDiagram } from './TemplatePicker';
@@ -135,6 +135,13 @@ export function Builder({ o, set, chapters, saved, onBack, onSave }: {
       <section className="stack">
         <div className="section-title">Page extras</div>
         <Chips label="Page extras" items={EXTRAS} isOn={(id) => o.decor.includes(id)} onPick={(id) => set({ decor: o.decor.includes(id) ? o.decor.filter((d) => d !== id) : [...o.decor, id] })} />
+        <label className="field">
+          <span>Some photos as art</span>
+          <select value={o.decor.find((d) => d.startsWith('art:')) ?? ''} onChange={(e) => set({ decor: [...o.decor.filter((d) => !d.startsWith('art:')), ...(e.target.value ? [e.target.value] : [])] })}>
+            <option value="">None</option>
+            {ART_EFFECTS.map((x) => <option key={x.id} value={`art:${x.id}`}>{x.name}</option>)}
+          </select>
+        </label>
         <div className="field-row">
           <label className="field">
             <span>Background pattern</span>
@@ -146,7 +153,7 @@ export function Builder({ o, set, chapters, saved, onBack, onSave }: {
           <label className="field">
             <span>Cover</span>
             <select value={o.cover} onChange={(e) => set({ cover: e.target.value })}>
-              {COVER_TEMPLATES.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              <CoverOptions />
             </select>
           </label>
         </div>

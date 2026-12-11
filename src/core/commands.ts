@@ -43,6 +43,7 @@ export function updateElement(doc: BookDocument, spreadId: string, elementId: st
   return produce(doc, (d) => {
     const el = findElement(findSpread(d, spreadId), elementId);
     Object.assign(el, patch);
+    if (el.type === 'text' && 'text' in patch) delete el.placeholder;
   });
 }
 
@@ -344,12 +345,15 @@ export function applyTemplate(
   const textOf = (role: string) => oldText.find((e) => e.type === 'text' && e.role === role);
   const captionText = textOf('caption');
   const text = {
-    caption: captionText?.type === 'text' ? captionText.text : dateRangeOf(photos) || undefined,
+    caption: captionText?.type === 'text' && !captionText.placeholder ? captionText.text : doc.templateOptions?.headlines && doc.templateOptions.captions === 'none' ? undefined : dateRangeOf(photos) || undefined,
     title: doc.title,
     subtitle: doc.subtitle,
     heading: (textOf('heading') as { text?: string } | undefined)?.text,
     body: (textOf('body') as { text?: string } | undefined)?.text ?? STORY_PLACEHOLDER,
     label: dateRangeOf(photos) || undefined,
+    slots: Object.fromEntries(oldText.flatMap((e) => (e.type === 'text' && e.slot && e.slot !== 'caption' && !e.placeholder ? [[e.slot, e.text]] : []))),
+    placeholders: doc.templateOptions?.headlines,
+    nth: spreadIndex * 2 + (side === 'right' ? 1 : 0),
   };
   let fresh = layoutPage(doc, t, target, photos, text);
   fresh = fresh.map((el) => (el.type === 'image' && el.assetId ? keepSubjectOutOfGutter(el, assets.get(el.assetId)!, doc) : el));
@@ -396,10 +400,19 @@ export function shuffleSpreadLayout(doc: BookDocument, spreadIndex: number, asse
     }
   }
   // Half the time, one of the book's own spreads (either way round), if any holds this many photos.
-  const designed = sides.length === 2 && arrangement ? arrangement.spreads.flatMap(([l, r]): SpreadDesign[] => [[l, r], [r, l]])
-    .filter(([l, r]) => templateOrThrow(l).imageCount + templateOrThrow(r).imageCount === photos.length && (l !== current.left || r !== current.right)) : [];
+  const designed = sides.length === 2 && arrangement ? arrangement.spreads.flatMap(([l, r]): SpreadDesign[] => (r ? [[l, r], [r, l]] : findTemplate(`${l}-turned`) ? [[l], [`${l}-turned`]] : [[l]]))
+    .filter((ids) => ids.reduce((n, id) => n + templateOrThrow(id).imageCount, 0) === photos.length && (ids.length > 1 ? ids[0] !== current.left || ids[1] !== current.right : ids[0] !== current.spread)) : [];
   const design = designed.length && rng() < 0.5 ? designed[Math.floor(rng() * designed.length)] : undefined;
-  const pick = design ? { left: templateOrThrow(design[0]).imageCount, right: templateOrThrow(design[1]).imageCount, panorama: false } : options.length ? options[Math.floor(rng() * options.length)] : { left: sides[0] === 'left' ? photos.length : 0, right: sides[0] === 'right' ? photos.length : 0 };
+  const pageText = (own: PhotoAsset[], nth: number) => ({
+    caption: own.map((p) => words.get(p.id)?.caption).find(Boolean) ?? (captions ? dateRangeOf(own) || undefined : undefined),
+    slots: Object.assign({}, ...own.map((p) => words.get(p.id)?.slots)) as Record<string, string>, placeholders: doc.templateOptions?.headlines, nth,
+  });
+  if (design?.length === 1) {
+    const made = layoutPage(doc, templateOrThrow(design[0]), 'spread', photos, pageText(photos, spreadIndex * 2));
+    elements.push(...made.map((el) => (el.type === 'image' && el.assetId ? keepSubjectOutOfGutter(el, assets.get(el.assetId)!, doc) : el)));
+    layout.spread = design[0];
+  }
+  const pick = design?.length === 1 ? { left: 0, right: 0, panorama: false } : design ? { left: templateOrThrow(design[0]).imageCount, right: templateOrThrow(design[1]!).imageCount, panorama: false } : options.length ? options[Math.floor(rng() * options.length)] : { left: sides[0] === 'left' ? photos.length : 0, right: sides[0] === 'right' ? photos.length : 0 };
   if (pick.panorama && current.spread !== 'panorama') {
     const t = templateOrThrow('panorama');
     elements.push(...layoutPage(doc, t, 'spread', photos, {}).map((el) => (el.type === 'image' ? keepSubjectOutOfGutter(el, photos[0], doc) : el)));
@@ -422,16 +435,14 @@ export function shuffleSpreadLayout(doc: BookDocument, spreadIndex: number, asse
         continue;
       }
       if (design) {
-        const t = templateOrThrow(design[side === 'left' ? 0 : 1]);
-        const typed = pagePhotos.map((p) => words.get(p.id)?.caption).find(Boolean);
-        elements.push(...layoutPage(doc, t, side, pagePhotos, { caption: typed ?? (captions ? dateRangeOf(pagePhotos) || undefined : undefined) }));
+        const t = templateOrThrow(design[side === 'left' ? 0 : 1]!);
+        elements.push(...layoutPage(doc, t, side, pagePhotos, pageText(pagePhotos, spreadIndex * 2 + (side === 'right' ? 1 : 0))));
         layout[side] = t.id;
         continue;
       }
       const special = spreadIndex === 0 && side === 'right' && pagePhotos.length === 1;
       const t = special ? templateOrThrow(arrangement?.title ?? 'title-photo') : chooseTemplate(story ? { ...preset, templateWeights: STORY_TEMPLATES } : preset, pagePhotos, avoid, rng, doc, side);
-      const typed = pagePhotos.map((p) => words.get(p.id)?.caption).find(Boolean);
-      const text = special ? { title: doc.title, subtitle: doc.subtitle } : { caption: typed ?? (captions ? dateRangeOf(pagePhotos) || undefined : undefined), body: body ?? (long ? STORY_PLACEHOLDER : undefined), label: dateRangeOf(pagePhotos) || undefined };
+      const text = special ? { title: doc.title, subtitle: doc.subtitle } : { ...pageText(pagePhotos, spreadIndex * 2 + (side === 'right' ? 1 : 0)), body: body ?? (long ? STORY_PLACEHOLDER : undefined), label: dateRangeOf(pagePhotos) || undefined };
       elements.push(...layoutPage(doc, t, side, pagePhotos, text));
       layout[side] = t.id;
     }
@@ -442,6 +453,15 @@ export function shuffleSpreadLayout(doc: BookDocument, spreadIndex: number, asse
     s.layout = layout;
   }), spreadIndex);
 }
+
+/** Take out the words layouts suggested that were never typed over. */
+export function clearPlaceholders(doc: BookDocument): BookDocument {
+  const keep = (e: Element) => !(e.type === 'text' && e.placeholder && !e.locked);
+  return { ...doc, spreads: doc.spreads.map((s) => (s.locked || s.elements.every(keep) ? s : { ...s, elements: s.elements.filter(keep) })) };
+}
+
+/** How many suggested words are still waiting to be typed over. */
+export const placeholderCount = (doc: BookDocument) => doc.spreads.reduce((n, s) => n + s.elements.filter((e) => e.type === 'text' && e.placeholder).length, 0);
 
 export function templateName(id: string | undefined): string {
   if (id === MOSAIC_LAYOUT) return 'Mosaic';

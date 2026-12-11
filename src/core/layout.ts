@@ -1,12 +1,12 @@
-import type { BookDocument, Element, ImageElement, PhotoAsset, ShapeElement, TextElement, TextRole } from './model';
+import type { BookDocument, Element, ImageElement, PhotoAsset, Rect, ShapeElement, TextElement, TextRole, TextTone } from './model';
 import { pageTrimRect, type PageSide } from './book';
 import { aspectOf } from './curation';
 import { defaultCrop, imagePlacement, innerBox } from './geometry';
 import { newId, type Rng } from './random';
 import { DEFAULT_ACCENT, type StylePreset } from './styles';
 import { fitInside, pageTemplatesFor, resolveTemplate, template, type LayoutTemplate, type ResolvedSlot } from './templates';
-import { clamp } from './units';
-import { roleSizePt, styleFields } from './typography';
+import { clamp, MM_PER_PT } from './units';
+import { fitText, roleSizePt, roleStyle, styleFields } from './typography';
 
 // Turning (template + photos) into concrete page elements. Shared by the generator and by
 // manual "apply layout" / "shuffle layout" commands so both produce identical results.
@@ -21,15 +21,16 @@ export function makeTextElement(
   role: TextRole,
   text: string,
   rect: { x: number; y: number; w: number; h: number },
-  opts: { align?: 'left' | 'center' | 'right'; rotationDeg?: number } = {},
+  opts: { align?: 'left' | 'center' | 'right'; rotationDeg?: number; tone?: TextTone; sizePt?: number } = {},
 ): TextElement {
   return {
     id: newId(), type: 'text', text, role,
     xMm: rect.x, yMm: rect.y, widthMm: rect.w, heightMm: rect.h,
     rotationDeg: opts.rotationDeg ?? 0, locked: false,
-    ...styleFields(doc.style, role, roleSizePt(doc, role)),
+    ...styleFields(doc.style, role, opts.sizePt ?? roleSizePt(doc, role), opts.tone),
     align: opts.align ?? 'center',
     styleLinked: true,
+    ...(opts.tone ? { tone: opts.tone } : {}),
   };
 }
 
@@ -151,6 +152,33 @@ export interface CaptionSource {
   /** A paragraph, and the small line above it. */
   body?: string;
   label?: string;
+  /** Words for a layout's other places, by key. */
+  slots?: Record<string, string>;
+  /** Fill what is left with the layout's own suggestions, as placeholders. */
+  placeholders?: boolean;
+  /** Which of several suggestions to make. */
+  nth?: number;
+  /** For places that count through the book (plate numbers, months): how many there have been, by key. */
+  counts?: Record<string, number>;
+}
+
+/** An instant print: a white card with the photo inset and, when it is big enough to write on, a caption on its foot. */
+function instantPrint(doc: Pick<BookDocument, 'settings' | 'style'>, asset: PhotoAsset | null, r: Rect, text: CaptionSource): Element[] {
+  const groupId = newId();
+  const pad = r.w * 0.06;
+  const side = r.w - 2 * pad;
+  const foot = { x: r.x + pad, y: r.y + pad + side, w: side, h: r.h - pad - side };
+  const out: Element[] = [
+    { ...makeShapeElement(r, '#fefdfb'), groupId, layoutPart: true, shadow: { color: '#000000', dxMm: 0.4, dyMm: 0.9, opacity: 0.16 } },
+    { ...makeImageElement(doc, asset, { x: r.x + pad, y: r.y + pad, w: side, h: side }), borderMm: 0, groupId },
+  ];
+  const words = text.caption ?? (text.placeholders ? 'Where, when' : undefined);
+  if (words && r.w >= 48) {
+    const pt = Math.min(roleSizePt(doc, 'caption') * 1.5, (foot.h * 0.5) / MM_PER_PT);
+    const h = pt * MM_PER_PT * 1.3;
+    out.push({ ...makeTextElement({ ...doc, style: { ...doc.style, textColor: '#2b2b2b', background: '#fefdfb' } }, 'caption', words, { x: foot.x, y: foot.y + (foot.h - h) / 2, w: foot.w, h }, { sizePt: pt }), color: '#2b2b2b', slot: 'caption', groupId, ...(text.caption ? {} : { placeholder: true }) });
+  }
+  return out;
 }
 
 /** Build the elements of one page from a template. */
@@ -172,7 +200,11 @@ export function layoutPage(
       imageIndex++;
       // Frames that take the photo's own shape (long panoramas and slivers are reined in a little).
       const rect = r.slot.fit === 'photo' ? fitInside(r.rect, clamp(asset ? aspectOf(asset) : 1.25, 0.66, 1.9), r.anchor) : r.rect;
-      elements.push(makeImageElement(doc, asset, rect, r.rotationDeg, r.slot.box === 'bleed'));
+      if (r.slot.card) {
+        elements.push(...instantPrint(doc, asset, rect, text));
+        continue;
+      }
+      elements.push(makeImageElement(doc, asset, rect, r.rotationDeg, r.slot.box === 'bleed' || !!r.slot.to?.length));
     } else if (r.slot.kind === 'panel') {
       const accent = doc.style.accentColor ?? DEFAULT_ACCENT;
       const line = r.slot.fill === 'outline';
@@ -182,9 +214,19 @@ export function layoutPage(
       });
     } else {
       const role = r.slot.role ?? 'body';
-      const value = role === 'caption' ? text.caption : role === 'title' ? text.title : role === 'heading' ? text.heading : role === 'body' ? text.body : role === 'label' ? text.label : text.subtitle;
-      if (!value) continue; // empty text slots are omitted rather than shown as placeholder text
-      elements.push(makeTextElement(doc, role, value, r.rect, { align: r.slot.align, rotationDeg: r.rotationDeg }));
+      const typed = r.slot.key ? text.slots?.[r.slot.key] : undefined;
+      const own = r.slot.key && r.slot.key !== 'caption' ? undefined : role === 'caption' ? text.caption : role === 'title' ? text.title : role === 'heading' ? text.heading : role === 'body' ? text.body : role === 'label' ? text.label : text.subtitle;
+      const prompts = text.placeholders && r.slot.prompt ? [r.slot.prompt].flat() : [];
+      const suggested = !typed && !own && prompts.length > 0;
+      const value = typed ?? own ?? prompts[((r.slot.key ? text.counts?.[r.slot.key] : undefined) ?? text.nth ?? 0) % Math.max(1, prompts.length)];
+      if (!value) continue; // nothing to say, nothing suggested: leave the space
+      const base = roleSizePt(doc, role) * (r.slot.size ?? 1);
+      const st = roleStyle(doc.style, role);
+      const sizePt = r.slot.size && role !== 'caption' && role !== 'body' ? fitText(st, value, r.rect, base).pt : Math.round(base * 2) / 2;
+      elements.push({
+        ...makeTextElement(doc, role, value, r.rect, { align: r.slot.align, rotationDeg: r.rotationDeg, tone: r.slot.tone, sizePt }),
+        ...(r.slot.key || r.slot.prompt ? { slot: r.slot.key ?? role } : {}), ...(suggested ? { placeholder: true } : {}), ...(r.slot.italic ? { italic: true } : {}),
+      });
     }
   }
   return elements;

@@ -63,7 +63,7 @@ describe('templates', () => {
         for (const r of resolveTemplate(t, side, book.settings, style)) {
           expect(r.rect.w).toBeGreaterThan(0);
           expect(r.rect.h).toBeGreaterThan(0);
-          const box = side === 'spread' ? spreadBleedRect(book.settings) : r.slot.box === 'bleed' ? pageBleedRect(side, book.settings) : pageContentRect(side, book.settings, style);
+          const box = side === 'spread' ? spreadBleedRect(book.settings) : r.slot.box === 'bleed' || r.slot.to ? pageBleedRect(side, book.settings) : pageContentRect(side, book.settings, style);
           expect(containsRect(box, r.rect)).toBe(true);
         }
       }

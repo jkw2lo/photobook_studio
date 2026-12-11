@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
-  ADDON_CATEGORIES, BACK_PAGES, BOOK_TEMPLATES, BOOK_THEMES, COVER_TEMPLATES, FRONT_PAGES, MM_PER_PT, PAGE_ADDONS, STYLE_PRESETS, addTextPage, addonElements, applyBookTemplate, applyCoverTemplate,
-  applyPageAddon, bookTemplate, changeTheme, chapterDateRanges, currentOptions, decorateBook, hasChapters, insertAddonSpread, isPrintable, pageAddon, photoDays, removeBookTemplate, removeTextPages,
+  ADDON_CATEGORIES, BACK_PAGES, BOOK_TEMPLATES, BOOK_THEMES, COVER_TEMPLATES, FRONT_PAGES, MM_PER_PT, PAGE_ADDONS, STYLE_PRESETS, addTextPage, addonElements, artEffect, applyBookTemplate, applyCoverTemplate,
+  applyPageAddon, bookTemplate, changeTheme, chapterDateRanges, clearPlaceholders, currentOptions, decorateBook, hasChapters, insertAddonSpread, isPrintable, pageAddon, photoDays, placeholderCount, removeBookTemplate, removeTextPages,
   scalePath, shapeDef, textPages, typePack,
   type AddonCategory, type BookDocument, type BookTemplateOptions, type BookTheme, type CaptionChoice, type Element, type PageAddon, type RemovalReport, type TextPage,
 } from '../../core';
@@ -107,6 +107,7 @@ export function BookTemplatePanel() {
   const o = useMemo(() => currentOptions(doc), [doc]);
   const pages = useMemo(() => textPages(doc), [doc]);
   const chapters = useMemo(() => hasChapters(assets), [assets]);
+  const waiting = useMemo(() => placeholderCount(doc), [doc]);
   const st = useEditor.getState();
   const redraft = (label: string, options: Partial<BookTemplateOptions>) => {
     if (t) st.run(label, (d) => applyBookTemplate(d, assets, t.id, { options: { ...currentOptions(d), ...options }, seed: d.generation?.settings.seed }).doc);
@@ -180,7 +181,7 @@ export function BookTemplatePanel() {
             <label className="field">
               <span>Cover</span>
               <select value={doc.cover?.layout?.spread ?? ''} disabled={doc.cover?.locked} onChange={(e) => adjust('Change cover layout', { cover: e.target.value }, (d) => applyCoverTemplate(d, e.target.value, st.assetMap, assets.filter((a) => !a.excluded && !a.missing)))}>
-                {COVER_TEMPLATES.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                <CoverOptions />
               </select>
             </label>
           </div>
@@ -190,6 +191,11 @@ export function BookTemplatePanel() {
               <span>Page decorations ({decorLabel(t.decor)})</span>
             </label>
           )}
+          <label className="field check" title="Pale words show where text goes. They never print until you type over them.">
+            <input type="checkbox" checked={!!o.headlines} onChange={(e) => (e.target.checked ? redraft('Headline placeholders', { headlines: true }) : adjust('Remove placeholders', { headlines: false }, clearPlaceholders))} />
+            <span>Places for headlines and captions</span>
+          </label>
+          {waiting > 0 && <p className="muted small">{waiting} still to fill in. Double-click one to write; the rest won’t print.</p>}
           <div className="field">
             <span>Captions (redrafts unlocked pages)</span>
             <div className="seg seg-wide">
@@ -232,8 +238,21 @@ export const CAPTION_CHOICES: { id: CaptionChoice; name: string; description: st
   { id: 'long', name: 'Long', description: 'Some pages with a paragraph for you to write.' },
 ];
 
+/** The cover designs, for a menu. */
+export function CoverOptions({ prefix = '' }: { prefix?: string }) {
+  return (
+    <>
+      {(['coffee', undefined] as const).map((g) => (
+        <optgroup key={g ?? 'classic'} label={g ? 'Coffee table' : 'Classic'}>
+          {COVER_TEMPLATES.filter((c) => c.group === g).map((c) => <option key={c.id} value={c.id}>{prefix}{c.name}</option>)}
+        </optgroup>
+      ))}
+    </>
+  );
+}
+
 const DECOR_NAMES: Record<string, string> = { tape: 'tape', prints: 'instant prints', arches: 'arches', rounded: 'rounded photos', circles: 'round photos', ovals: 'oval photos', keyline: 'page frame', corners: 'corners', block: 'colour panels', film: 'sprocket holes', bw: 'black-and-white pages' };
-export const decorLabel = (kinds: string[]) => kinds.map((k) => DECOR_NAMES[k] ?? 'pattern').join(', ');
+export const decorLabel = (kinds: string[]) => kinds.map((k) => DECOR_NAMES[k] ?? (k.startsWith('art:') ? `${artEffect(k.slice(4))?.name.toLowerCase() ?? 'art'} photos` : 'pattern')).join(', ');
 
 export function ThemeDot({ theme, on, onClick }: { theme: BookTheme; on: boolean; onClick: () => void }) {
   const title = typePack(theme.typePack).roles.title;

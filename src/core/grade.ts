@@ -43,7 +43,7 @@ export function gradeFromPreset(id: string): ColorGrade {
 const hasColour = (gr: ColorGrade | undefined): boolean =>
   !!gr && !!(gr.mono || gr.invert || gr.brightness || gr.contrast || gr.saturation || gr.warmth || gr.fade || gr.tint || gr.highlights || gr.shadows || gr.duotone?.amount);
 
-export const isNeutralGrade = (gr: ColorGrade | undefined) => !hasColour(gr) && !gr?.sharpness && !gr?.vignette && !gr?.wash?.opacity;
+export const isNeutralGrade = (gr: ColorGrade | undefined) => !hasColour(gr) && !gr?.art && !gr?.sharpness && !gr?.vignette && !gr?.wash?.opacity;
 
 type M3 = [number, number, number, number, number, number, number, number, number];
 interface Affine {
@@ -182,7 +182,7 @@ export const isNeutralChain = (grades: (ColorGrade | undefined)[]) => grades.eve
 
 /** Cache key for a chain of grades ('' when nothing changes). */
 export const gradeChainKey = (grades: (ColorGrade | undefined)[]) =>
-  isNeutralChain(grades) ? '' : JSON.stringify([gradeSteps(grades), grades.map((gr) => [gr?.sharpness, gr?.vignette, gr?.wash])]);
+  isNeutralChain(grades) ? '' : JSON.stringify([gradeSteps(grades), grades.map((gr) => [gr?.sharpness, gr?.vignette, gr?.wash, gr?.art])]);
 
 /**
  * One-click enhancement from the photo's analysis: lift dark photos and calm bright ones toward

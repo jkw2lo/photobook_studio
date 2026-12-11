@@ -17,6 +17,8 @@ test('import, draft, edit, reopen and export a book', async ({ page }) => {
   await expect(setup.getByRole('button', { name: 'Next: Style' })).toBeDisabled();
   await setup.getByRole('button', { name: 'Add photos' }).click();
   const path = page.getByLabel('Folder path');
+  // It opens on your home folder; typing before that has loaded would be overwritten.
+  await expect(path).not.toHaveValue('');
   await path.fill(FIXTURES);
   await path.press('Enter');
   // Generous: the performance test may be importing 500 photos in parallel.
@@ -207,6 +209,8 @@ test('make a collage poster: import, auto collage, switch style, export', async 
 
   await page.getByRole('button', { name: 'Choose a folder…' }).click();
   const path = page.getByLabel('Folder path');
+  // It opens on your home folder; typing before that has loaded would be overwritten.
+  await expect(path).not.toHaveValue('');
   await path.fill(FIXTURES);
   await path.press('Enter');
   await page.getByRole('button', { name: 'Import this folder' }).click();

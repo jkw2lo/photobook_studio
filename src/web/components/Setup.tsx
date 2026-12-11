@@ -1,13 +1,13 @@
 import { useDeferredValue, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
-  BOOK_TEMPLATES, BOOK_THEMES, COVER_TEMPLATES, MIX_STYLE, OWN_TEMPLATE, POSTER_TEMPLATES, STYLE_PRESETS, TEMPLATE_CATEGORIES, WORD_CHOICES, applyBookTemplate, applyPosterTemplate, binding, bookTemplate,
+  BOOK_TEMPLATES, BOOK_THEMES, MIX_STYLE, OWN_TEMPLATE, POSTER_TEMPLATES, STYLE_PRESETS, TEMPLATE_CATEGORIES, WORD_CHOICES, applyBookTemplate, applyPosterTemplate, binding, bookTemplate,
   changeTheme, curatePool, currentOptions, evenPageCount, generatePoster, hasChapters, mixFromStyle, setSurfaceBackground, setTitle, suggestPageCount, templateOptions, textPages, wordOptions,
   type BookDocument, type BookTemplateOptions, type CollageSettings, type PhotoAsset, type SavedTemplate,
 } from '../../core';
 import { api, thumbUrl } from '../api';
 import { useEditor } from '../store';
 import { BookPages, Surface, TemplateStrip, usePreviews } from './BookPreview';
-import { CAPTION_CHOICES, decorLabel } from './BookTemplates';
+import { CAPTION_CHOICES, CoverOptions, decorLabel } from './BookTemplates';
 import { Builder, Check, TextPageChecks } from './Builder';
 import { FolderPicker } from './FolderPicker';
 import { Icon } from './Icon';
@@ -284,7 +284,7 @@ function BookSetup() {
   const suggested = useMemo(() => suggestPageCount(doc, assets, o, t.id), [doc, assets, o, t.id]);
   const words = WORD_CHOICES.find((w) => {
     const x = wordOptions(w.id, t);
-    return x.captions === o.captions && x.chapterPages === o.chapterPages && x.frontPages.join() === o.frontPages.join() && x.backPages.join() === o.backPages.join();
+    return !!x.headlines === !!o.headlines && x.captions === o.captions && x.chapterPages === o.chapterPages && x.frontPages.join() === o.frontPages.join() && x.backPages.join() === o.backPages.join();
   })?.id;
   const CARD = 336;
 
@@ -423,7 +423,7 @@ function BookSetup() {
             <>
               <button className="btn btn-small" onClick={startBuilding}><Icon name="sliders" size={13} /> Customise</button>
               <select aria-label="Cover" value={o.cover} onChange={(e) => set({ cover: e.target.value })}>
-                {COVER_TEMPLATES.map((c) => <option key={c.id} value={c.id}>Cover: {c.name}</option>)}
+                <CoverOptions prefix="Cover: " />
               </select>
               {t.decor.length > 0 && <label className="field check" title={decorLabel(t.decor)}><input type="checkbox" checked={o.decor.length > 0} onChange={(e) => set({ decor: e.target.checked ? t.decor : [] })} /><span>Decorations</span></label>}
             </>

@@ -74,6 +74,7 @@ export function preflight(doc: BookDocument, assets: Map<string, PhotoAsset>): P
 
       if (el.type === 'image') checkImage(el, add, assets, doc, true);
       if (el.type === 'shape') continue;
+      if (el.type === 'text' && el.placeholder) continue; // not printed
 
       // Distance from trim edges and spine.
       const side: PageSide = sideOfX(el.xMm + el.widthMm / 2, s);

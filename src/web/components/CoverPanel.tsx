@@ -2,7 +2,7 @@ import {
   COVER_TEMPLATES, COVER_INDEX, coverFill, coverWords, liftCoverWords, fillAreas, maxSpineSizePt, setCoverFill, spineText as spineTextOf, styleSpineText, updateElement, type AreaId, addBackBlurb, applyCoverTemplate, backBlurbElement, removeSpineText, setSpineText, spineTextElement, binding, coverDims, currentPrinterSize, pageCountOf, printer,
   setCoverLocked, setSurfaceBackground, spineTextAllowed, updateSettings, type CoverOverrides,
 } from '../../core';
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { thumbUrl } from '../api';
 import { useEditor } from '../store';
 import { FrontCover, usePreviews } from './BookPreview';
@@ -78,14 +78,19 @@ export function CoverPanel() {
       )}
 
       <div className="section-title">{cover ? 'Layout' : 'Choose a layout to create the cover'}</div>
-      <div className="cover-templates">
-        {COVER_TEMPLATES.map((t) => (
-          <button key={t.id} className={`cover-template ${cover?.layout?.spread === t.id ? 'on' : ''}`} disabled={cover?.locked} onClick={() => apply(t.id)} title={t.description}>
-            {designs.get(t.id) && <FrontCover doc={designs.get(t.id)!} height={thumbH} assets={assets} />}
-            <span>{t.name}</span>
-          </button>
-        ))}
-      </div>
+      {(['coffee', undefined] as const).map((group) => (
+        <Fragment key={group ?? 'classic'}>
+          <span className="muted small">{group ? 'Coffee table: the whole case, spine and back included' : 'Classic'}</span>
+          <div className="cover-templates">
+            {COVER_TEMPLATES.filter((t) => t.group === group).map((t) => (
+              <button key={t.id} className={`cover-template ${cover?.layout?.spread === t.id ? 'on' : ''}`} disabled={cover?.locked} onClick={() => apply(t.id)} title={t.description}>
+                {designs.get(t.id) && <FrontCover doc={designs.get(t.id)!} height={thumbH} assets={assets} />}
+                <span>{t.name}</span>
+              </button>
+            ))}
+          </div>
+        </Fragment>
+      ))}
       {cover && <p className="muted small">Re-applying a layout keeps the cover’s photos. Drag photos from the library onto the cover to change them.</p>}
 
       {cover && !cover.locked && (

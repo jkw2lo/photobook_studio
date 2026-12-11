@@ -1,10 +1,10 @@
 import { memo, useId, useMemo, type CSSProperties, type ReactNode } from 'react';
 import {
-  COVER_INDEX, archGeometry, backgroundFrame, displayText, gradeHex, patternPath, type SurfacePattern, gradeSurfaceColours, pageGrades, textLayers, type TextLayer, elementPlacement, geometryFor, affineSvg, gradeSteps, gradientCss, gradientLine, gradientStops, photoDetail, photoPose, softEdgeMm, vignetteCss, vignetteStops, washCss, washesOf, hexRgb, isNeutralChain, isNeutralGrade, maskPath, pageNumberRect,
+  COVER_INDEX, archGeometry, artOf, backgroundFrame, displayText, gradeHex, patternPath, type SurfacePattern, gradeSurfaceColours, pageGrades, textLayers, type TextLayer, elementPlacement, geometryFor, affineSvg, gradeSteps, gradientCss, gradientLine, gradientStops, photoDetail, photoPose, softEdgeMm, vignetteCss, vignetteStops, washCss, washesOf, hexRgb, isNeutralChain, isNeutralGrade, maskPath, pageNumberRect,
   roleStyle, shapePath, type BookSettings, type BookStyle, type ColorGrade, type Element, type Gradient, type ImageElement, type PhotoAsset,
   type ShapeElement, type Spread, type TextElement, type CalendarElement, calendarLayout, calendarMark, mapPath, MM_PER_PT,
 } from '../../core';
-import { thumbUrl } from '../api';
+import { photoUrl } from '../api';
 
 // Renders a spread or the cover at a given scale (px per mm). Used by the editor canvas (the
 // interactive layer is drawn on top by Canvas) and by filmstrip/overview thumbnails.
@@ -260,7 +260,7 @@ function ImageView({ el, scale, style, asset, thumbSize, filter, grade, surfaceG
   const chain = [el.adjust, surfaceGrade, grade];
   const washes = washesOf(chain);
   const corners = vignetteStops(chain);
-  const src = thumbUrl(asset.id, thumbSize);
+  const src = photoUrl(asset.id, thumbSize, artOf(chain));
   const cutout = !!asset.analysis?.transparent;
   const cut = cutout ? { src } : el.fit === 'contain' && el.tiltDeg ? { src: null } : null;
   const photo = (
@@ -408,7 +408,7 @@ function TextView({ el, scale, style }: { el: TextElement; scale: number; style:
   // top of it: draw that as one more copy underneath instead.
   if (el.gradient && el.strokeWidthMm) layers.push({ dxMm: 0, dyMm: 0, color: el.strokeColor ?? '#000000', opacity: 1, strokeMm: el.strokeWidthMm, blurMm: 0 });
   return (
-    <div className="el el-text" style={{ ...style, ...css, textAlign: el.vertical ? 'center' : css.textAlign, opacity: el.opacity }}>
+    <div className={`el el-text ${el.placeholder ? 'el-placeholder' : ''}`} style={{ ...style, ...css, textAlign: el.vertical ? 'center' : css.textAlign, opacity: el.opacity }}>
       {layers.map((layer, i) => <span key={i} aria-hidden style={{ ...layerCss(layer, scale, pad), transform: [skew, layerCss(layer, scale, pad).transform].filter(Boolean).join(' ') || undefined }}>{text}</span>)}
       <span style={{ display: 'block', minHeight: '100%', position: 'relative', transform: skew }}><span style={letterCss(el, scale)}>{text}</span></span>
     </div>

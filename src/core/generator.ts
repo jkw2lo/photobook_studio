@@ -5,6 +5,7 @@ import { layoutCollage } from './collage';
 import {
   aspectOf, chronological, dateRangeOf, dayKey, formatDay, groupSimilar, scorePhotos, segmentMoments, type PhotoScore,
 } from './curation';
+import { COUNTED } from './templates';
 import { chooseTemplate, coverDpi, keepSubjectOutOfGutter, layoutPage, pageOfElement, placeSubjectOffSpine, templateOrThrow } from './layout';
 import { STORY_TEMPLATES, bookPreset, planPages, type PageKind } from './mix';
 import { mulberry32, newId, type Rng } from './random';
@@ -244,7 +245,7 @@ export function generateDraft(doc: BookDocument, assets: PhotoAsset[], settings:
     allPlaced = allPlaced.filter((a) => kept.has(a) || heroIds.has(a.id) || a === titlePhoto);
   }
   flow = placed;
-  const dividerPages = counts.filter((c) => c === 0).length;
+  const dividerPages = counts.filter((c, i) => c === 0 && !plans.get(i)?.covered).length;
   const fillerPages = dividerPages - openerPages;
   const blankFillers = settings.fillers === 'blank';
   if (fillerPages && blankFillers) notes.push(`Not enough photos for every page: ${fillerPages} page${fillerPages > 1 ? 's are' : ' is'} blank. Add photos or use fewer pages.`);
@@ -253,6 +254,15 @@ export function generateDraft(doc: BookDocument, assets: PhotoAsset[], settings:
   const now = new Date().toISOString();
   const caption = (photos: PhotoAsset[]) =>
     !settings.includeCaptions ? undefined : photos.map((a) => words.get(a.id)?.caption).find(Boolean) ?? (captions === 'write' ? CAPTION_PLACEHOLDER : style.captionMode === 'date' ? dateRangeOf(photos) || undefined : undefined);
+  /** A page's words: its caption, anything you wrote in its layout before, and suggestions for the rest. */
+  const tally = Object.fromEntries(COUNTED.map((k) => [k, 0]));
+  const pageText = (photos: PhotoAsset[], nth: number, layoutId: string) => {
+    const counted = { ...tally };
+    for (const k of COUNTED) if (templateOrThrow(layoutId).slots.some((x) => x.key === k)) tally[k]++;
+    return {
+      caption: caption(photos), slots: Object.assign({}, ...photos.map((a) => words.get(a.id)?.slots)) as Record<string, string>, placeholders: settings.headlines, nth, counts: counted,
+    };
+  };
   let cursor = 0;
   let slot = 0;
   let prevTemplate = '';
@@ -292,6 +302,7 @@ export function generateDraft(doc: BookDocument, assets: PhotoAsset[], settings:
         const kind = kinds[slot];
         const plan = plans.get(slot);
         const c = counts[slot++];
+        if (plan?.covered) continue;
         const photos = plan?.photos ?? flow.slice(cursor, cursor + c);
         cursor += c;
         if (c === 0 && !opener && blankFillers) continue;
@@ -316,8 +327,16 @@ export function generateDraft(doc: BookDocument, assets: PhotoAsset[], settings:
           continue;
         }
         const choices = story ? { ...preset, templateWeights: STORY_TEMPLATES } : kind ? { ...preset, templateWeights: kind.templates } : preset;
+        if (plan?.spread) {
+          const made = layoutPage(base, templateOrThrow(plan.template), 'spread', photos, pageText(photos, u.s * 2, plan.template));
+          elements.push(...made.map((el) => (el.type === 'image' && el.assetId ? keepSubjectOutOfGutter(el, photos.find((p) => p.id === el.assetId)!, base) : el)));
+          used.push(...photos);
+          layout.spread = plan.template;
+          prevTemplate = plan.template;
+          continue;
+        }
         const t = plan ? templateOrThrow(plan.template) : chooseTemplate(choices, photos, [prevTemplate, layout.left ?? ''], rng, base, side, explore ? 1.4 : 0.5);
-        elements.push(...layoutPage(base, t, side, photos, { caption: caption(photos), ...(captions === 'long' ? { body: written ?? STORY_PLACEHOLDER, label: dateRangeOf(photos) || undefined } : {}) }));
+        elements.push(...layoutPage(base, t, side, photos, { ...pageText(photos, u.s * 2 + (side === 'right' ? 1 : 0), t.id), ...(captions === 'long' ? { body: written ?? STORY_PLACEHOLDER, label: dateRangeOf(photos) || undefined } : {}) }));
         used.push(...photos);
         layout[side] = t.id;
         prevTemplate = t.id;
@@ -370,20 +389,31 @@ export function generateDraft(doc: BookDocument, assets: PhotoAsset[], settings:
 }
 
 
+export interface WrittenWords {
+  caption?: string;
+  body?: string;
+  /** Words in a layout's own places (headline, introduction…), by key. */
+  slots?: Record<string, string>;
+}
+
 /** Captions and paragraphs you have written, by the photo they are with. */
-export function writtenWords(doc: BookDocument, assets: PhotoAsset[]): Map<string, { caption?: string; body?: string }> {
-  const out = new Map<string, { caption?: string; body?: string }>();
+export function writtenWords(doc: BookDocument, assets: PhotoAsset[]): Map<string, WrittenWords> {
+  const out = new Map<string, WrittenWords>();
   const byId = new Map(assets.map((a) => [a.id, a]));
   for (const s of doc.spreads) {
     for (const side of ['left', 'right'] as const) {
-      const els = s.elements.filter((e) => pageOfElement(e, doc) === side);
+      // A layout over both pages is one page of words.
+      if (s.layout?.spread && side === 'right') continue;
+      const els = s.layout?.spread ? s.elements : s.elements.filter((e) => pageOfElement(e, doc) === side);
       const photos = els.flatMap((e) => (e.type === 'image' && e.assetId && byId.has(e.assetId) ? [byId.get(e.assetId)!] : []));
       if (!photos.length || s.layout?.[side]?.startsWith('addon:')) continue;
       const text = (role: 'caption' | 'body', ignore: string[]) =>
-        els.flatMap((e) => (e.type === 'text' && e.role === role && e.text.trim() && !ignore.includes(e.text) ? [e.text] : []))[0];
+        els.flatMap((e) => (e.type === 'text' && e.role === role && !e.placeholder && (!e.slot || e.slot === role) && e.text.trim() && !ignore.includes(e.text) ? [e.text] : []))[0];
       const caption = text('caption', [CAPTION_PLACEHOLDER, dateRangeOf(photos)]);
       const body = text('body', [STORY_PLACEHOLDER]);
-      if (caption || body) for (const a of photos) out.set(a.id, { caption, body });
+      const slots = Object.fromEntries(els.flatMap((e) => (e.type === 'text' && e.slot && e.slot !== 'caption' && !e.placeholder && e.text.trim() ? [[e.slot, e.text]] : [])));
+      const any = Object.keys(slots).length > 0;
+      if (caption || body || any) for (const a of photos) out.set(a.id, { caption, body, ...(any ? { slots } : {}) });
     }
   }
   return out;

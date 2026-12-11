@@ -1,6 +1,6 @@
-import type { BookDocument, BookStyle, PhotoAsset } from './model';
+import type { BookDocument, BookStyle, PhotoAsset, Rect } from './model';
 import type { PageSide } from './book';
-import { bestAssignment, minDpiFor, slotSize, type SlotSize } from './layout';
+import { bestAssignment, makeImageElement, minDpiFor, placeSubjectOffSpine, slotSize, type SlotSize } from './layout';
 import type { Rng } from './random';
 import type { StylePreset } from './styles';
 import { resolveTemplate, template } from './templates';
@@ -9,7 +9,8 @@ import { resolveTemplate, template } from './templates';
 // of spreads, every one a left and a right page designed to face each other, repeated through the
 // book. The draft follows that rhythm, stepping off it only where the photos' shapes ask for it.
 
-export type SpreadDesign = readonly [left: string, right: string];
+/** A left and a right page layout, or one layout over both. */
+export type SpreadDesign = readonly [left: string, right: string] | readonly [both: string];
 
 export interface Arrangement {
   /** Spreads in order, as page layout ids. The first is the signature one previews show. */
@@ -28,6 +29,9 @@ const margins = (outer: number, top: number, bottom: number, gapMm: number, inne
   marginOuterMm: outer, marginInnerMm: inner, marginTopMm: top, marginBottomMm: bottom, gapMm,
 });
 
+/** Generous margins, and no gap: magazine layouts set their own spacing. */
+const MAGAZINE = margins(14, 14, 16, 0, 16);
+
 const SNAPSHOTS: Arrangement = {
   spreads: [['snap-hero', 'snap-trio'], ['snap-duo', 'snap-duo'], ['snap-booth', 'snap-hero'], ['snap-trio', 'snap-duo'], ['snap-hero', 'snap-duo'], ['snap-hero', 'snap-hero']],
   pages: ['snap-duo', 'snap-hero', 'snap-trio'], title: 'title-photo', panoramas: 0,
@@ -40,7 +44,7 @@ const BY_STYLE: Record<string, Arrangement> = {
     pages: ['matted', 'keepsake', 'landscape-stack'], title: 'title-small', panoramas: 0.12,
   },
   editorial: {
-    spreads: [['full-bleed', 'duo-rows'], ['half-outer', 'half-low'], ['hero-column', 'full-bleed'], ['single-margin', 'trio-hero-left'], ['horizon-one', 'horizon-two'], ['single-margin', 'single-margin']],
+    spreads: [['feature'], ['full-bleed', 'hero-two-note'], ['column-note', 'stack-note'], ['half-outer', 'half-low'], ['hero-column', 'full-bleed'], ['hero-note', 'corner-photo']],
     pages: ['single-margin', 'duo-rows', 'trio-hero-left'], title: 'title-edge', panoramas: 0.3,
   },
   scrapbook: SNAPSHOTS,
@@ -67,21 +71,25 @@ const BY_TEMPLATE: Record<string, Arrangement & { base: string }> = {
     spreads: [['quad-plate', 'portrait-plate'], ['portrait-plate', 'portrait-plate'], ['landscape-stack', 'portrait-plate'], ['matted', 'quad-plate'], ['matted', 'matted']],
     pages: ['portrait-plate', 'landscape-stack', 'matted', 'quad-plate'],
   },
-  'travel-journal': { base: 'scrapbook', ...SNAPSHOTS },
+  'travel-journal': {
+    ...SNAPSHOTS, base: 'scrapbook',
+    spreads: [['journal-page', 'snap-trio'], ['full-bleed', 'journal-page'], ['snap-duo', 'snap-hero'], ['journal-page', 'snap-hero'], ['snap-trio', 'journal-page']],
+    pages: ['journal-page', 'snap-duo', 'snap-trio'],
+  },
   'field-notes': {
     base: 'documentary', title: 'title-photo', panoramas: 0.08, style: margins(16, 16, 18, 3),
-    spreads: [['hero-strip', 'specimen'], ['notes-column', 'single-margin'], ['specimen', 'hero-strip'], ['specimen', 'specimen']],
-    pages: ['specimen', 'notes-column', 'hero-strip'],
+    spreads: [['column-note', 'grid-note'], ['specimen', 'hero-two-note'], ['stack-note', 'column-note'], ['column-note', 'specimen'], ['hero-note', 'specimen']],
+    pages: ['specimen', 'hero-two-note', 'stack-note'],
   },
   coastline: {
-    base: 'editorial', title: 'title-edge', panoramas: 0.2, style: margins(12, 14, 14, 4, 12),
-    spreads: [['horizon-one', 'horizon-two'], ['full-bleed', 'horizon-one'], ['horizon-three', 'horizon-one'], ['horizon-one', 'horizon-one']],
-    pages: ['horizon-one', 'horizon-two', 'horizon-three'],
+    base: 'editorial', title: 'title-head', panoramas: 0.12, style: MAGAZINE,
+    spreads: [['feature'], ['full-bleed', 'hero-two-note'], ['column-note', 'stack-note'], ['band-head', 'band-note'], ['quote-photo', 'full-bleed'], ['hero-note', 'corner-photo']],
+    pages: ['hero-note', 'stack-note', 'hero-two-note'],
   },
   'instant-prints': {
-    base: 'scrapbook', title: 'title-photo', panoramas: 0,
-    spreads: [['prints-four', 'prints-one'], ['prints-fan', 'prints-two'], ['prints-one', 'prints-fan'], ['prints-two', 'prints-four'], ['prints-one', 'prints-one']],
-    pages: ['prints-two', 'prints-one', 'prints-fan', 'prints-four'],
+    base: 'editorial', title: 'title-small', panoramas: 0, style: margins(17, 17, 18, 0, 18),
+    spreads: [['card-pair', 'card-giant'], ['full-bleed', 'card-note'], ['card-stack', 'full-bleed'], ['card-wall', 'card-giant'], ['card-giant', 'full-bleed']],
+    pages: ['card-giant', 'card-pair', 'card-stack', 'card-wall'],
   },
   family: {
     base: 'documentary', title: 'title-photo', panoramas: 0.06, style: margins(12, 12, 14, 2.5),
@@ -89,34 +97,34 @@ const BY_TEMPLATE: Record<string, Arrangement & { base: string }> = {
     pages: ['hero-strip', 'single-margin', 'trio-hero-top', 'six-grid', 'nine-grid'],
   },
   baby: {
-    base: 'minimalist', title: 'title-small', panoramas: 0, style: margins(18, 18, 20, 5, 18),
-    spreads: [['circle-one', 'bubbles'], ['circle-one', 'circle-one'], ['quad-plate', 'circle-one'], ['bubbles', 'bubbles']],
-    pages: ['circle-one', 'bubbles', 'quad-plate'],
+    base: 'editorial', title: 'title-head', panoramas: 0, style: margins(16, 16, 18, 0, 18),
+    spreads: [['milestone', 'full-bleed'], ['grid-note', 'corner-photo'], ['three-portraits', 'corner-photo'], ['stack-note', 'full-bleed'], ['hero-note', 'corner-photo'], ['quote-photo', 'full-bleed']],
+    pages: ['corner-photo', 'stack-note', 'three-portraits', 'grid-note'],
   },
   'little-adventures': {
-    base: 'editorial', title: 'title-photo', panoramas: 0, style: margins(13, 13, 15, 5),
-    spreads: [['pinwheel', 'checker'], ['single-margin', 'duo-rows'], ['checker', 'trio-hero-left'], ['single-margin', 'pinwheel'], ['single-margin', 'single-margin']],
-    pages: ['single-margin', 'checker', 'trio-hero-top', 'pinwheel'],
+    base: 'editorial', title: 'title-head', panoramas: 0, style: margins(14, 14, 16, 3, 16),
+    spreads: [['poster-page', 'tiles-word'], ['full-bleed', 'hero-two-note'], ['tiles-word', 'full-bleed'], ['grid-note', 'poster-page'], ['corner-photo', 'full-bleed'], ['poster-page', 'full-bleed']],
+    pages: ['poster-page', 'hero-two-note', 'grid-note'],
   },
   wedding: {
     base: 'minimalist', title: 'title-small', panoramas: 0.1, style: margins(22, 22, 24, 6, 20),
-    spreads: [['full-bleed', 'keepsake'], ['duo-tall', 'matted'], ['keepsake', 'full-bleed'], ['landscape-stack', 'keepsake'], ['matted', 'keepsake']],
+    spreads: [['full-bleed', 'keepsake'], ['duo-tall', 'matted'], ['quote-photo', 'full-bleed'], ['landscape-stack', 'keepsake'], ['matted', 'keepsake']],
     pages: ['keepsake', 'matted', 'duo-tall'],
   },
   arches: {
-    base: 'minimalist', title: 'title-small', panoramas: 0, style: margins(18, 18, 20, 5, 18),
-    spreads: [['arch-one', 'arch-three'], ['full-bleed', 'arch-one'], ['arch-two', 'arch-two'], ['arch-three', 'full-bleed'], ['arch-one', 'arch-one']],
-    pages: ['arch-one', 'arch-two', 'arch-three'],
+    base: 'editorial', title: 'title-head', panoramas: 0.08, style: MAGAZINE,
+    spreads: [['panel-word', 'offset-panel'], ['full-bleed', 'stair'], ['offset-panel', 'full-bleed'], ['stair', 'corner-photo'], ['quote-photo', 'offset-panel']],
+    pages: ['corner-photo', 'stair', 'offset-panel'],
   },
   garden: {
-    base: 'editorial', title: 'title-small', panoramas: 0, style: margins(16, 18, 18, 5, 16),
-    spreads: [['portrait-plate', 'border-cameo'], ['border-cameo', 'border-cameo'], ['landscape-stack', 'portrait-plate'], ['portrait-plate', 'full-bleed']],
-    pages: ['portrait-plate', 'border-cameo', 'landscape-stack'],
+    base: 'editorial', title: 'title-small', panoramas: 0.08, style: margins(18, 18, 20, 0, 20),
+    spreads: [['plate', 'full-bleed'], ['specimens', 'wide-plate'], ['wide-story'], ['wide-plate', 'plate'], ['column-note', 'plate']],
+    pages: ['plate', 'wide-plate', 'specimens'],
   },
   evening: {
-    base: 'editorial', title: 'title-small', panoramas: 0.1, style: margins(15, 15, 15, 0, 15),
-    spreads: [['triptych', 'deco-frame'], ['deco-frame', 'full-bleed'], ['deco-frame', 'triptych'], ['deco-frame', 'deco-frame']],
-    pages: ['deco-frame', 'triptych'],
+    base: 'editorial', title: 'title-head', panoramas: 0.1, style: MAGAZINE,
+    spreads: [['headline-low', 'full-bleed'], ['cinema'], ['strips-note', 'full-bleed'], ['hairline', 'headline-low'], ['twin-tall', 'hairline']],
+    pages: ['hairline', 'headline-low', 'strips-note'],
   },
   'year-review': {
     base: 'collage', title: 'title-edge', panoramas: 0.1,
@@ -133,6 +141,21 @@ const BY_TEMPLATE: Record<string, Arrangement & { base: string }> = {
     spreads: [['film-strips', 'film-frame'], ['film-frame', 'film-frame'], ['film-frame', 'film-strips'], ['full-bleed', 'trio-hero-top']],
     pages: ['film-frame', 'trio-hero-top', 'film-strips'],
   },
+  monograph: {
+    base: 'minimalist', title: 'title-small', panoramas: 0.12, style: margins(20, 20, 22, 0, 20),
+    spreads: [['full-bleed', 'matted'], ['cinema'], ['headline-low', 'full-bleed'], ['matted', 'hairline'], ['matted', 'full-bleed']],
+    pages: ['matted', 'hairline'],
+  },
+  'print-studio': {
+    base: 'editorial', title: 'title-head', panoramas: 0, style: MAGAZINE,
+    spreads: [['full-bleed', 'hero-note'], ['poster-page', 'grid-note'], ['tiles-word', 'full-bleed'], ['full-bleed', 'poster-page'], ['corner-photo', 'hero-note']],
+    pages: ['poster-page', 'corner-photo', 'grid-note'],
+  },
+  'colour-field': {
+    base: 'editorial', title: 'title-small', panoramas: 0.1, style: margins(18, 18, 20, 0, 18),
+    spreads: [['full-bleed', 'corner-photo'], ['feature'], ['matted', 'three-portraits'], ['quote-photo', 'full-bleed'], ['matted', 'matted']],
+    pages: ['matted', 'corner-photo'],
+  },
   monochrome: {
     base: 'editorial', title: 'title-edge', panoramas: 0.15, style: margins(14, 14, 16, 3),
     spreads: [['half-outer', 'half-low'], ['duo-rows', 'full-bleed'], ['half-low', 'half-outer'], ['full-bleed', 'keepsake'], ['half-outer', 'half-outer']],
@@ -147,11 +170,11 @@ export function arrangementFor(templateId: string | undefined, stylePresetId: st
 }
 
 const photosOn = (id: string) => template(id)!.imageCount;
-const photosIn = (d: SpreadDesign) => photosOn(d[0]) + photosOn(d[1]);
+const photosIn = (d: SpreadDesign) => d.reduce((n, id) => n + photosOn(id), 0);
 
 /** The style as the draft sees it, with an arrangement's layouts and pacing in place of its own. */
 export function arrangedPreset(preset: StylePreset, a: Arrangement): StylePreset {
-  const ids = [...new Set([...a.spreads.flat(), ...a.pages])];
+  const ids = [...new Set([...a.spreads.flat(), ...a.pages])].filter((id) => template(id)!.scope === 'page');
   return {
     ...preset, layoutMode: 'templates',
     density: a.spreads.reduce((n, d) => n + photosIn(d), 0) / (2 * a.spreads.length),
@@ -166,7 +189,7 @@ export function signatureSpread(doc: BookDocument, nth = 0): number | undefined 
   const a = arrangementFor(doc.template, doc.style.presetId);
   if (!a) return undefined;
   for (const [l, r] of a.spreads) {
-    const found = doc.spreads.flatMap((s, i) => (s.layout?.left === l && s.layout.right === r ? [i] : []));
+    const found = doc.spreads.flatMap((s, i) => ((r ? s.layout?.left === l && s.layout.right === r : s.layout?.spread === l) ? [i] : []));
     if (found.length) return found[nth % found.length];
   }
   return undefined;
@@ -180,6 +203,10 @@ export type PageUnit = readonly PageSide[];
 export interface PagePlan {
   template: string;
   photos: PhotoAsset[];
+  /** The layout covers both pages of the spread… */
+  spread?: boolean;
+  /** …so there is nothing more to put on this one. */
+  covered?: boolean;
 }
 
 interface Choice {
@@ -191,16 +218,22 @@ interface Choice {
   mirrored: boolean;
   /** Every photo frame, over all its pages. */
   frames: SlotSize[];
+  /** The ones that run across the fold. */
+  folds: Map<number, Rect>;
 }
 
 function choicesFor(doc: Pick<BookDocument, 'settings' | 'style'>, a: Arrangement, unit: PageUnit): Choice[] {
-  const make = (layouts: string[], design: number, mirrored: boolean): Choice => ({
-    layouts, design, mirrored, total: layouts.reduce((n, id) => n + photosOn(id), 0),
-    frames: layouts.flatMap((id, i) => resolveTemplate(template(id)!, unit[i], doc.settings, doc.style).filter((r) => r.slot.kind === 'image').map(slotSize)),
-  });
+  const spine = doc.settings.trimWidthMm;
+  const make = (layouts: string[], design: number, mirrored: boolean): Choice => {
+    const slots = layouts.flatMap((id, i) => resolveTemplate(template(id)!, layouts.length < unit.length ? 'spread' : unit[i], doc.settings, doc.style).filter((r) => r.slot.kind === 'image'));
+    return {
+      layouts, design, mirrored, total: slots.length, frames: slots.map(slotSize),
+      folds: new Map(slots.flatMap((r, i) => (r.rect.x < spine - 1 && r.rect.x + r.rect.w > spine + 1 ? [[i, r.rect] as const] : []))),
+    };
+  };
   if (unit.length === 1) return a.pages.map((id, i) => make([id], i, false));
   const listed = new Set(a.spreads.map((d) => d.join()));
-  return a.spreads.flatMap(([l, r], i) => [make([l, r], i, false), ...(l !== r && !listed.has(`${r},${l}`) ? [make([r, l], i, true)] : [])]);
+  return a.spreads.flatMap(([l, r], i) => !r ? [make([l], i, false), ...(template(`${l}-turned`) ? [make([`${l}-turned`], i, true)] : [])] : [make([l, r], i, false), ...(l !== r && !listed.has(`${r},${l}`) ? [make([r, l], i, true)] : [])]);
 }
 
 /** About how many photos these units hold when the arrangement runs in order. */
@@ -249,11 +282,18 @@ export function planUnits(
   const fit = (c: Choice, at: number) => {
     if (!fits.has(c)) fits.set(c, new Map());
     const m = fits.get(c)!;
-    if (!m.has(at)) m.set(at, bestAssignment(c.frames, photos.slice(at, at + c.total), minDpi).cost);
+    if (!m.has(at)) {
+      const own = photos.slice(at, at + c.total);
+      const { cost, order } = bestAssignment(c.frames, own, minDpi);
+      // Across the fold, what matters in the photo has to be able to keep clear of it.
+      const lost = [...c.folds].some(([k, r]) => !placeSubjectOffSpine(makeImageElement(doc, own[order[k]], r), own[order[k]], doc).ok);
+      m.set(at, cost + (lost ? 0.6 : 0));
+    }
     return m.get(at)!;
   };
 
   // Cheapest way to have laid out the first units with the first photos, ending on each choice.
+  const pagesOf = (c: Choice) => (c.layouts.length < 2 && template(c.layouts[0])!.scope === 'page' ? 1 : 2);
   interface Step { cost: number; choice: Choice; from: Step | null }
   let states = new Map<number, Step[]>([[0, []]]);
   let turn = { 1: 0, 2: 0 };
@@ -271,7 +311,7 @@ export function planUnits(
         let best: Step | null = null;
         for (const s of i === 0 ? [null] : steps) {
           const p = s?.choice;
-          const again = !p || p.layouts.length !== c.layouts.length || p.design !== c.design ? 0 : p.mirrored === c.mirrored ? 0.5 : 0.25;
+          const again = !p || pagesOf(p) !== pagesOf(c) || p.design !== c.design ? 0 : p.mirrored === c.mirrored ? 0.5 : 0.25;
           const cost = (s?.cost ?? 0) + own + again;
           if (!best || cost < best.cost) best = { cost, choice: c, from: s };
         }
@@ -298,7 +338,9 @@ export function planUnits(
     let frame = 0;
     for (const id of c.layouts) {
       const n = photosOn(id);
-      plans.push({ template: id, photos: order.slice(frame, frame + n).sort((x, y) => x - y).map((k) => own[k]) });
+      const spread = template(id)!.scope === 'spread';
+      plans.push({ template: id, ...(spread ? { spread } : {}), photos: order.slice(frame, frame + n).sort((x, y) => x - y).map((k) => own[k]) });
+      if (spread) plans.push({ template: id, photos: [], covered: true });
       frame += n;
     }
   }

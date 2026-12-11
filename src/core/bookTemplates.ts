@@ -1,4 +1,5 @@
 import { arrangedPreset, arrangementFor } from './arrangements';
+import { artEffect } from './art';
 import { keepBookPhotoEdits } from './photoEdits';
 import type { BookDocument, BookTemplateOptions, Element, GenerationSettings, PhotoAsset } from './model';
 import { evenPageCount, isPrintable, type PageSide } from './book';
@@ -39,28 +40,32 @@ export interface BookTemplate {
   opener: string;
 }
 
-export type TemplateCategory = 'Simple' | 'Travel' | 'Family' | 'Occasion' | 'Bold';
-export const TEMPLATE_CATEGORIES: TemplateCategory[] = ['Simple', 'Travel', 'Family', 'Occasion', 'Bold'];
+export type TemplateCategory = 'Coffee table' | 'Simple' | 'Travel' | 'Family' | 'Occasion' | 'Bold';
+export const TEMPLATE_CATEGORIES: TemplateCategory[] = ['Coffee table', 'Simple', 'Travel', 'Family', 'Occasion', 'Bold'];
 
 export const BOOK_TEMPLATES: BookTemplate[] = [
+  // ---- coffee table
+  { id: 'monograph', name: 'Monograph', category: 'Coffee table', description: 'A cloth-bound art book: full-page photos facing framed ones, and plenty of quiet.', stylePresetId: 'minimalist', themeId: 'oxblood', cover: 'ct-cloth', decor: [], front: ['dedication'], back: ['colophon'], opener: 'opener' },
+  { id: 'print-studio', name: 'Print studio', category: 'Coffee table', description: 'Every few spreads a photo becomes a three-ink screen print, with big graphic headlines.', stylePresetId: 'editorial', themeId: 'riso', cover: 'ct-screenprint', decor: ['art:screenprint'], front: ['contents'], back: ['colophon'], opener: 'opener' },
+  { id: 'colour-field', name: 'Colour field', category: 'Coffee table', description: 'Photos beside abstracts made of nothing but their colours.', stylePresetId: 'editorial', themeId: 'pigment', cover: 'ct-field', decor: ['art:colorfield'], front: ['dedication'], back: ['colophon'], opener: 'opener' },
   // ---- simple
   { id: 'just-photos', name: 'Just photos', category: 'Simple', description: 'Clean white pages: one photo to the edge, facing a tidy pair.', stylePresetId: 'editorial', themeId: 'white', cover: 'cover-band', decor: [], front: ['dedication'], back: ['colophon'], opener: 'opener' },
   { id: 'portfolio', name: 'Portfolio', category: 'Simple', description: 'Whole, uncropped photos hung like a gallery wall.', stylePresetId: 'minimalist', themeId: 'gallery', cover: 'cover-gallery', decor: [], front: ['intro', 'contents'], back: ['colophon'], opener: 'opener' },
   { id: 'fine-line', name: 'Fine line', category: 'Simple', description: 'Squares and portraits centred inside a hairline frame.', stylePresetId: 'minimalist', themeId: 'bookish', cover: 'cover-keyline', decor: ['keyline'], front: ['dedication'], back: ['colophon'], opener: 'opener' },
   // ---- travel
-  { id: 'travel-journal', name: 'Travel journal', category: 'Travel', description: 'One big snapshot with smaller ones tucked over its corner, taped to warm paper.', stylePresetId: 'scrapbook', themeId: 'linen', cover: 'cover-snapshot', decor: ['tape'], front: ['contents', 'intro'], back: ['notes', 'the-end'], opener: 'opener-icon' },
+  { id: 'travel-journal', name: 'Travel journal', category: 'Travel', description: 'A diary page for each day: one taped print, a headline and room for handwriting.', stylePresetId: 'scrapbook', themeId: 'linen', cover: 'cover-snapshot', decor: ['tape'], front: ['contents', 'intro'], back: ['notes', 'the-end'], opener: 'opener-icon' },
   { id: 'field-notes', name: 'Field notes', category: 'Travel', description: 'A main photo over notebook grid, its details in a column, and room to write.', stylePresetId: 'documentary', themeId: 'parchment', cover: 'cover-headline', decor: ['pattern:grid'], front: ['contents', 'itinerary'], back: ['notes', 'colophon'], opener: 'opener' },
-  { id: 'coastline', name: 'Coastline', category: 'Travel', description: 'Every photo on one horizon line that runs across both pages.', stylePresetId: 'editorial', themeId: 'coastal', cover: 'cover-horizon', decor: ['rounded'], front: ['intro'], back: ['the-end'], opener: 'opener' },
-  { id: 'instant-prints', name: 'Instant prints', category: 'Travel', description: 'Instant photos in fans and fours on kraft paper.', stylePresetId: 'scrapbook', themeId: 'kraft', cover: 'cover-prints', decor: ['prints'], front: ['intro'], back: ['the-end'], opener: 'opener-icon' },
+  { id: 'coastline', name: 'Coastline', category: 'Travel', description: 'A travel-magazine feature: photos across the fold, big serif headlines, sea-blue ink.', stylePresetId: 'editorial', themeId: 'shore', cover: 'cover-feature', decor: [], front: ['intro'], back: ['the-end'], opener: 'opener' },
+  { id: 'instant-prints', name: 'Instant prints', category: 'Travel', description: 'Instant photos hung straight, like a gallery wall, with room to write on each.', stylePresetId: 'editorial', themeId: 'studio', cover: 'cover-polaroid', decor: [], front: ['intro'], back: ['the-end'], opener: 'opener-icon' },
   // ---- family
   { id: 'family', name: 'Family yearbook', category: 'Family', description: 'Yearbook grids of nine facing one big photo.', stylePresetId: 'documentary', themeId: 'bookish', cover: 'cover-yearbook', decor: [], front: ['dedication', 'contents'], back: ['year-glance', 'colophon'], opener: 'opener' },
-  { id: 'baby', name: 'First year', category: 'Family', description: 'Big round photos and little bubbles on nursery blue.', stylePresetId: 'minimalist', themeId: 'sky', cover: 'cover-circle', decor: ['circles'], front: ['dedication'], back: ['notes'], opener: 'opener' },
-  { id: 'little-adventures', name: 'Little adventures', category: 'Family', description: 'Pinwheels and colour checkerboards on sunny polka dots.', stylePresetId: 'editorial', themeId: 'sunny', cover: 'cover-type', decor: ['rounded', 'pattern:polka'], front: ['dedication'], back: ['the-end'], opener: 'opener' },
+  { id: 'baby', name: 'First year', category: 'Family', description: 'Milestone pages with big numerals, then calm, full-size portraits.', stylePresetId: 'editorial', themeId: 'nursery', cover: 'cover-corner', decor: [], front: ['dedication'], back: ['notes'], opener: 'opener' },
+  { id: 'little-adventures', name: 'Little adventures', category: 'Family', description: 'Bright colour pages with headlines as big as the day was.', stylePresetId: 'editorial', themeId: 'sunny', cover: 'cover-type', decor: [], front: ['dedication'], back: ['the-end'], opener: 'opener' },
   // ---- occasions
   { id: 'wedding', name: 'Wedding album', category: 'Occasion', description: 'A full-page photo facing a small keepsake on ivory.', stylePresetId: 'minimalist', themeId: 'ivory', cover: 'cover-plate', decor: ['corners'], front: ['dedication'], back: ['quote', 'the-end'], opener: 'opener' },
-  { id: 'arches', name: 'Arches', category: 'Occasion', description: 'Photos cut to arches, standing in a row on terracotta.', stylePresetId: 'minimalist', themeId: 'terracotta', cover: 'cover-arch', decor: ['arches'], front: ['dedication'], back: ['the-end'], opener: 'opener' },
-  { id: 'garden', name: 'Garden party', category: 'Occasion', description: 'Oval cameos beside tall edge photos, on sage.', stylePresetId: 'editorial', themeId: 'sage', cover: 'cover-oval', decor: ['ovals'], front: ['intro'], back: ['colophon'], opener: 'opener' },
-  { id: 'evening', name: 'Black tie', category: 'Occasion', description: 'Art deco strips and double gold frames on navy.', stylePresetId: 'editorial', themeId: 'navy', cover: 'cover-deco', decor: [], front: ['dedication'], back: ['the-end'], opener: 'opener' },
+  { id: 'arches', name: 'Casa', category: 'Occasion', description: 'A design-magazine look: photos set over clay panels, airy serif headlines.', stylePresetId: 'editorial', themeId: 'plaster', cover: 'cover-offset', decor: [], front: ['dedication'], back: ['the-end'], opener: 'opener' },
+  { id: 'garden', name: 'Garden party', category: 'Occasion', description: 'Like a botanical journal: numbered plates, fine rules, italic captions.', stylePresetId: 'editorial', themeId: 'herbarium', cover: 'cover-journal', decor: [], front: ['intro'], back: ['colophon'], opener: 'opener' },
+  { id: 'evening', name: 'Black tie', category: 'Occasion', description: 'A fashion title after dark: towering headlines, cinematic photos, gold hairlines.', stylePresetId: 'editorial', themeId: 'noir', cover: 'cover-masthead', decor: [], front: ['dedication'], back: ['the-end'], opener: 'opener' },
   // ---- bold
   { id: 'year-review', name: 'Year in review', category: 'Bold', description: 'Tiles from edge to edge on black, with big magazine type.', stylePresetId: 'collage', themeId: 'midnight', cover: 'cover-mosaic', decor: [], front: ['contents'], back: ['year-glance'], opener: 'opener' },
   { id: 'colour-block', name: 'Colour block', category: 'Bold', description: 'Photos set into bold blocks of colour.', stylePresetId: 'editorial', themeId: 'cobalt', cover: 'cover-block', decor: [], front: ['intro'], back: ['colophon'], opener: 'opener' },
@@ -98,10 +103,11 @@ export function cleanOptions(raw: unknown): BookTemplateOptions {
     themeId: bookTheme(r.themeId) ? r.themeId! : 'white',
     tint: r.tint !== false,
     cover: COVER_TEMPLATES.some((c) => c.id === r.cover) ? r.cover! : 'cover-band',
-    decor: Array.isArray(r.decor) ? r.decor.filter((d): d is string => DECOR_KINDS.includes(d) || (typeof d === 'string' && PATTERNS.some((p) => d === `pattern:${p.id}`))) : [],
+    decor: Array.isArray(r.decor) ? r.decor.filter((d): d is string => DECOR_KINDS.includes(d) || (typeof d === 'string' && (PATTERNS.some((p) => d === `pattern:${p.id}`) || (d.startsWith('art:') && !!artEffect(d.slice(4)))))) : [],
     frontPages: ids(r.frontPages, FRONT_PAGES),
     backPages: ids(r.backPages, BACK_PAGES),
     chapterPages: !!r.chapterPages,
+    headlines: r.headlines === true,
     captions: r.captions === 'date' || r.captions === 'write' || r.captions === 'long' ? r.captions : 'none',
   };
 }
@@ -115,22 +121,23 @@ export function bookTemplate(id: string | undefined): BookTemplate | undefined {
 export const FRONT_PAGES = ['contents', 'dedication', 'intro', 'itinerary'];
 export const BACK_PAGES = ['notes', 'quote', 'year-glance', 'the-end', 'colophon'];
 
-export type WordsId = 'photos' | 'dates' | 'story';
+export type WordsId = 'photos' | 'headlines' | 'dates' | 'story';
 
-/** Three amounts of text to start from. */
+/** How much text to start from. */
 export const WORD_CHOICES: { id: WordsId; name: string; description: string }[] = [
+  { id: 'headlines', name: 'Headlines to fill in', description: 'Places for headlines and captions, designed into the pages. Ones you leave alone don’t print.' },
   { id: 'photos', name: 'Photos only', description: 'A title page, then nothing but photos.' },
-  { id: 'dates', name: 'Dates under photos', description: 'Small captions with the date; no text pages.' },
+  { id: 'dates', name: 'Dates under photos', description: 'Small captions with the date; no headlines or text pages.' },
   { id: 'story', name: 'Tell the story', description: 'Chapter pages, captions, and an opening and closing page.' },
 ];
 
-export function wordOptions(id: WordsId, t: BookTemplate): Pick<BookTemplateOptions, 'frontPages' | 'backPages' | 'chapterPages' | 'captions'> {
-  if (id === 'story') return { frontPages: t.front, backPages: t.back, chapterPages: true, captions: 'date' };
-  return { frontPages: [], backPages: [], chapterPages: false, captions: id === 'dates' ? 'date' : 'none' };
+export function wordOptions(id: WordsId, t: BookTemplate): Pick<BookTemplateOptions, 'frontPages' | 'backPages' | 'chapterPages' | 'captions' | 'headlines'> {
+  if (id === 'story') return { frontPages: t.front, backPages: t.back, chapterPages: true, captions: 'date', headlines: true };
+  return { frontPages: [], backPages: [], chapterPages: false, captions: id === 'dates' ? 'date' : 'none', headlines: id === 'headlines' };
 }
 
 export function templateOptions(t: BookTemplate): BookTemplateOptions {
-  return { stylePresetId: t.stylePresetId, themeId: t.themeId, tint: true, cover: t.cover, decor: t.decor, ...wordOptions('photos', t) };
+  return { stylePresetId: t.stylePresetId, themeId: t.themeId, tint: true, cover: t.cover, decor: t.decor, ...wordOptions('headlines', t) };
 }
 
 /**
@@ -154,6 +161,7 @@ export function currentOptions(doc: BookDocument): BookTemplateOptions {
     backPages: used(BACK_PAGES),
     chapterPages: !!g?.chapterOpeners,
     captions: g && !g.includeCaptions ? 'none' : 'date',
+    headlines: false,
   };
 }
 
@@ -246,7 +254,7 @@ function finishPages(drafted: BookDocument, assets: PhotoAsset[], opener: string
 /** Draft the book's photo and text pages with these settings, in the look it has now. */
 export function draftBook(doc: BookDocument, assets: PhotoAsset[], settings: GenerationSettings): { doc: BookDocument; report: DraftReport } {
   const t = bookTemplate(doc.template);
-  const { doc: drafted, report } = generateDraft(doc, assets, settings);
+  const { doc: drafted, report } = generateDraft(doc, assets, { ...settings, headlines: settings.headlines ?? doc.templateOptions?.headlines });
   let book = keepBookPhotoEdits(doc, finishPages(drafted, assets, t?.opener, doc));
   const o = book.templateOptions;
   if (o) {
@@ -272,7 +280,7 @@ export function applyBookTemplate(
   const prev = doc.templateOptions;
   const o: BookTemplateOptions = {
     ...templateOptions(t),
-    ...(prev ? { frontPages: prev.frontPages, backPages: prev.backPages, chapterPages: prev.chapterPages, captions: prev.captions } : {}),
+    ...(prev ? { frontPages: prev.frontPages, backPages: prev.backPages, chapterPages: prev.chapterPages, captions: prev.captions, headlines: prev.headlines ?? true } : {}),
     ...opts.options,
   };
   if (!hasChapters(assets)) o.frontPages = o.frontPages.filter((id) => id !== 'contents' && id !== 'itinerary');
@@ -291,7 +299,7 @@ export function applyBookTemplate(
   const targetPages = fitPageCount(doc, assets, opts.targetPages ?? doc.spreads.length * 2 - 2, textPages);
   const res = draftBook(styled, assets, {
     targetPages, stylePresetId: o.stylePresetId, ordering: 'chronological', includeCaptions: o.captions !== 'none', captionText: o.captions === 'none' ? undefined : o.captions,
-    seed: opts.seed ?? 1, chapterOpeners: o.chapterPages, frontPages: o.frontPages, backPages: o.backPages, fillers: 'blank',
+    seed: opts.seed ?? 1, chapterOpeners: o.chapterPages, frontPages: o.frontPages, backPages: o.backPages, fillers: 'blank', headlines: o.headlines,
   });
 
   // 3. The cover.

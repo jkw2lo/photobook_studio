@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { findSurface, useAsBackground } from '../../core';
-import { copyLook, duplicate, flip, group, levelPhoto, pasteLook, remove, reorder, togglePin, toggleKeepCrop, toggleKeepRotation, toggleLock, ungroup } from '../elementActions';
+import { copyLook, duplicate, flip, group, levelPhoto, pasteLook, photosIn, remove, reorder, togglePin, toggleKeepCrop, toggleKeepRotation, toggleLock, ungroup } from '../elementActions';
 import { selectedIds, useEditor, type Selection } from '../store';
 import { Icon } from './Icon';
 import { RADIAL_RADIUS, RadialMenu } from './RadialMenu';
@@ -30,7 +30,9 @@ export function ContextMenu({ target, onClose, onEditText }: { target: MenuTarge
     const els = findSurface(s.doc, target.sel.spreadId)?.surface.elements ?? [];
     const ids = selectedIds(s);
     const chosen = ids.length > 1 ? els.filter((e) => ids.includes(e.id)) : els.filter((e) => e.id === target.sel.elementId);
-    return chosen.length > 0 && chosen.every((e) => e.type === 'image' && !!e.assetId);
+    // A print's card and caption come along with its photo.
+    const photos = chosen.filter((e) => e.type === 'image' && !!e.assetId);
+    return photos.length > 0 && chosen.every((e) => photos.includes(e) || (!!e.groupId && photos.some((p) => p.groupId === e.groupId) && (e.decor || e.layoutPart || (e.type === 'text' && e.slot))));
   });
 
   // Keep it all on screen: the ring around the pointer (moved in from the edges), the list beside it.
@@ -63,7 +65,9 @@ export function ContextMenu({ target, onClose, onEditText }: { target: MenuTarge
 
   if (!el) return null;
   const { sel } = target;
-  const radial = ring && el.type === 'image' ? <RadialMenu x={ringAt.x} y={ringAt.y} items={count > 1 ? photosRing(sel) : photoRing(sel, el)} onClose={onClose} /> : null;
+  const ringPhotos = ring ? photosIn(sel) : [];
+  const ringItems = ringPhotos.length > 1 ? photosRing(sel) : ringPhotos.length ? photoRing({ ...sel, elementId: ringPhotos[0].id }, ringPhotos[0]) : null;
+  const radial = ringItems && <RadialMenu x={ringAt.x} y={ringAt.y} items={ringItems} onClose={onClose} />;
   if (count > 1) {
     const goMulti = (fn: () => void) => () => {
       fn();

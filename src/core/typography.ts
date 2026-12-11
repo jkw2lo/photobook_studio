@@ -1,5 +1,7 @@
-import type { BookDocument, BookStyle, Element, TextElement, TextRole, TextStyle } from './model';
+import type { BookDocument, BookStyle, Element, TextElement, TextRole, TextStyle, TextTone } from './model';
 import { nearestWeight } from './fonts';
+import { DEFAULT_ACCENT } from './accent';
+import { MM_PER_PT } from './units';
 
 // Type packs: coordinated text styles (title, subtitle, heading, body, caption, quote, label).
 // Text boxes follow their role's style while `styleLinked` is true, so switching packs restyles a
@@ -175,6 +177,70 @@ export const TYPE_PACKS: TypePack[] = [
   },
 ];
 
+// Magazine packs: a display face with real presence, and small quiet labels to set it off.
+TYPE_PACKS.push(
+  {
+    id: 'voyage', name: 'Travel feature', description: 'Soft display serif over crisp sans labels, like a travel magazine.',
+    roles: {
+      title: s('DM Serif Display', 400, 44, { lineHeight: 1.0, letterSpacingEm: -0.01 }),
+      subtitle: s('Work Sans', 500, 8.5, { uppercase: true, letterSpacingEm: 0.16 }),
+      heading: s('DM Serif Display', 400, 24, { lineHeight: 1.08 }),
+      body: s('Source Serif 4', 400, 10, { lineHeight: 1.5 }),
+      caption: s('Work Sans', 400, 7.5, { lineHeight: 1.45, tone: 'muted' }),
+      quote: s('DM Serif Display', 400, 24, { lineHeight: 1.15 }),
+      label: s('Work Sans', 600, 7, { uppercase: true, letterSpacingEm: 0.2 }),
+    },
+  },
+  {
+    id: 'couture', name: 'Couture', description: 'Towering Bodoni and wide-set capitals. A fashion title after dark.',
+    roles: {
+      title: s('Bodoni Moda', 500, 50, { lineHeight: 0.95, letterSpacingEm: -0.02 }),
+      subtitle: s('Montserrat', 400, 8, { uppercase: true, letterSpacingEm: 0.35 }),
+      heading: s('Bodoni Moda', 400, 28, { lineHeight: 1.0 }),
+      body: s('Cormorant Garamond', 500, 11.5, { lineHeight: 1.4 }),
+      caption: s('Montserrat', 400, 6.5, { uppercase: true, letterSpacingEm: 0.16, lineHeight: 1.6, tone: 'muted' }),
+      quote: s('Bodoni Moda', 400, 26, { lineHeight: 1.1 }),
+      label: s('Montserrat', 500, 7, { uppercase: true, letterSpacingEm: 0.35 }),
+    },
+  },
+  {
+    id: 'atelier', name: 'Atelier', description: 'Large, light Cormorant with Garamond text. Interiors and design.',
+    roles: {
+      title: s('Cormorant Garamond', 500, 52, { lineHeight: 0.92, letterSpacingEm: -0.02 }),
+      subtitle: s('Montserrat', 500, 7.5, { uppercase: true, letterSpacingEm: 0.24 }),
+      heading: s('Cormorant Garamond', 500, 28, { lineHeight: 1.0 }),
+      body: s('EB Garamond', 400, 10.5, { lineHeight: 1.45 }),
+      caption: s('EB Garamond', 400, 9.5, { lineHeight: 1.4, tone: 'muted' }),
+      quote: s('Cormorant Garamond', 400, 30, { lineHeight: 1.08 }),
+      label: s('Montserrat', 600, 7, { uppercase: true, letterSpacingEm: 0.24 }),
+    },
+  },
+  {
+    id: 'nursery', name: 'Keepsake', description: 'Light, rounded Fraunces with friendly sans labels.',
+    roles: {
+      title: s('Fraunces', 300, 44, { lineHeight: 1.0, letterSpacingEm: -0.02 }),
+      subtitle: s('Work Sans', 500, 8, { uppercase: true, letterSpacingEm: 0.2 }),
+      heading: s('Fraunces', 400, 24, { lineHeight: 1.08 }),
+      body: s('Source Serif 4', 400, 10, { lineHeight: 1.55 }),
+      caption: s('Work Sans', 400, 7.5, { lineHeight: 1.45, tone: 'muted' }),
+      quote: s('Fraunces', 300, 24, { lineHeight: 1.2 }),
+      label: s('Work Sans', 600, 7, { uppercase: true, letterSpacingEm: 0.2 }),
+    },
+  },
+  {
+    id: 'archive', name: 'Print archive', description: 'Heavy grotesque headlines, with captions written by hand.',
+    roles: {
+      title: s('Archivo Black', 400, 36, { lineHeight: 0.95, letterSpacingEm: -0.02 }),
+      subtitle: s('Inter', 500, 8),
+      heading: s('Archivo Black', 400, 20, { lineHeight: 1.0, letterSpacingEm: -0.01 }),
+      body: s('Inter', 400, 8.5, { lineHeight: 1.5 }),
+      caption: s('Caveat', 500, 12, { lineHeight: 1.1 }),
+      quote: s('Archivo Black', 400, 20, { lineHeight: 1.1 }),
+      label: s('Inter', 700, 6.5, { uppercase: true, letterSpacingEm: 0.12 }),
+    },
+  },
+);
+
 export function typePack(id: string | undefined): TypePack {
   return TYPE_PACKS.find((p) => p.id === id) ?? TYPE_PACKS[0];
 }
@@ -204,12 +270,21 @@ export function mixColor(a: string, b: string, t: number): string {
   return `#${h(ra + (rb - ra) * t)}${h(ga + (gb - ga) * t)}${h(ba + (bb - ba) * t)}`;
 }
 
-export function toneColor(style: BookStyle, tone: TextStyle['tone']): string {
+/** White or near-black, whichever reads on this colour. */
+export function readableOn(hex: string): string {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) || 0);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 140 ? '#1d1d1b' : '#ffffff';
+}
+
+export function toneColor(style: BookStyle, tone: TextTone): string {
+  if (tone === 'accent') return style.accentColor ?? DEFAULT_ACCENT;
+  if (tone === 'onAccent') return readableOn(style.accentColor ?? DEFAULT_ACCENT);
+  if (tone === 'paper') return style.background;
   return tone === 'muted' ? mixColor(style.textColor, style.background, 0.42) : style.textColor;
 }
 
 /** Fields a text box takes from its role style (size passed in, since layouts may scale it). */
-export function styleFields(style: BookStyle, role: TextRole, sizePt: number): Pick<TextElement, 'fontFamily' | 'fontWeight' | 'fontSizePt' | 'lineHeight' | 'letterSpacingEm' | 'uppercase' | 'color' | 'italic'> {
+export function styleFields(style: BookStyle, role: TextRole, sizePt: number, tone?: TextTone): Pick<TextElement, 'fontFamily' | 'fontWeight' | 'fontSizePt' | 'lineHeight' | 'letterSpacingEm' | 'uppercase' | 'color' | 'italic'> {
   const ts = roleStyle(style, role);
   return {
     fontFamily: ts.family,
@@ -218,9 +293,39 @@ export function styleFields(style: BookStyle, role: TextRole, sizePt: number): P
     lineHeight: ts.lineHeight,
     letterSpacingEm: ts.letterSpacingEm,
     uppercase: ts.uppercase,
-    color: toneColor(style, ts.tone),
+    color: toneColor(style, tone ?? ts.tone),
     italic: false,
   };
+}
+
+/** About how wide a letter is, as a share of the type size, in fonts far from the usual. */
+const LETTER_WIDTH: Record<string, number> = {
+  'Archivo Black': 0.66, 'Abril Fatface': 0.58, Syne: 0.64, Bungee: 0.74, Monoton: 0.86, 'Permanent Marker': 0.64, Righteous: 0.6, Limelight: 0.6, Shrikhand: 0.6, Cinzel: 0.66, Montserrat: 0.6, Raleway: 0.58, 'Josefin Sans': 0.54,
+  'Cormorant Garamond': 0.46, 'EB Garamond': 0.48, Caveat: 0.42, 'Dancing Script': 0.46, 'Amatic SC': 0.34, Anton: 0.46, 'Bebas Neue': 0.42, Oswald: 0.46, Pacifico: 0.5, Lobster: 0.48, 'Courier Prime': 0.61,
+};
+
+/** The largest size (up to `most` pt) at which some text fits its box, and how tall it comes out, from a rough measure of the type. */
+export function fitText(st: Pick<TextStyle, 'family' | 'uppercase' | 'letterSpacingEm' | 'lineHeight'>, text: string, box: { w: number; h: number }, most: number): { pt: number; heightMm: number } {
+  const em = (LETTER_WIDTH[st.family] ?? 0.54) * (st.uppercase ? 1.34 : 1) + Math.max(0, st.letterSpacingEm);
+  for (let pt = most; pt > 6; pt -= 0.5) {
+    const perLine = Math.floor(box.w / (pt * MM_PER_PT * em));
+    let lines = 0;
+    let ok = true;
+    for (const para of text.split('\n')) {
+      let used = 0;
+      lines++;
+      for (const word of para.split(/\s+/)) {
+        if (word.length > perLine) ok = false;
+        if (used && used + 1 + word.length > perLine) {
+          lines++;
+          used = word.length;
+        } else used += (used ? 1 : 0) + word.length;
+      }
+    }
+    const heightMm = lines * pt * MM_PER_PT * st.lineHeight;
+    if (ok && heightMm <= box.h) return { pt: Math.round(pt * 2) / 2, heightMm };
+  }
+  return { pt: 6, heightMm: 6 * MM_PER_PT };
 }
 
 const allSurfaces = (doc: BookDocument) => [...doc.spreads, ...(doc.cover ? [doc.cover] : [])];
@@ -236,7 +341,7 @@ export function restyleText(doc: BookDocument, nextStyle: BookStyle, roles?: Set
     const oldSize = roleStyle(doc.style, el.role).sizePt * scale;
     const newSize = roleStyle(nextStyle, el.role).sizePt * scale;
     const ratio = oldSize > 0 ? Math.min(4, Math.max(0.25, el.fontSizePt / oldSize)) : 1;
-    return { ...el, ...styleFields(nextStyle, el.role, Math.round(newSize * ratio * 2) / 2), styleLinked: true };
+    return { ...el, ...styleFields(nextStyle, el.role, Math.round(newSize * ratio * 2) / 2, el.tone), ...(el.slot ? { italic: el.italic } : {}), styleLinked: true };
   };
   const mapSurface = <T extends { elements: Element[] }>(s: T): T => ({ ...s, elements: s.elements.map(mapEl) });
   return {
@@ -263,7 +368,7 @@ export function setRoleStyle(doc: BookDocument, role: TextRole, patch: Partial<T
 /** Re-apply colours after the book's text or paper colour changes (sizes untouched). */
 export function recolorLinkedText(doc: BookDocument): BookDocument {
   const mapEl = (el: Element): Element =>
-    el.type === 'text' && el.styleLinked !== false ? { ...el, color: toneColor(doc.style, roleStyle(doc.style, el.role).tone) } : el;
+    el.type === 'text' && el.styleLinked !== false ? { ...el, color: toneColor(doc.style, el.tone ?? roleStyle(doc.style, el.role).tone) } : el;
   return {
     ...doc,
     spreads: doc.spreads.map((s) => ({ ...s, elements: s.elements.map(mapEl) })),

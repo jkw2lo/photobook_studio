@@ -26,6 +26,7 @@ export * from './shapes';
 export * from './decorations';
 export * from './grade';
 export * from './photoLook';
+export * from './art';
 export * from './textEffects';
 export * from './posterTemplates';
 export * from './pageAddons';

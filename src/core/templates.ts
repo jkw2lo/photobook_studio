@@ -1,4 +1,4 @@
-import type { BookSettings, BookStyle, Rect, TextRole } from './model';
+import type { BookSettings, BookStyle, Rect, TextRole, TextTone } from './model';
 import { pageBleedRect, pageContentRect, spreadBleedRect, type PageSide } from './book';
 
 // Layout templates are data. Slot rectangles are fractions (0..1) of either the page's content box
@@ -25,6 +25,24 @@ export interface SlotDef {
   fill?: 'accent' | 'soft' | 'outline';
   /** Panels: a shape from the library instead of a plain rectangle. */
   shape?: string;
+  /** Edges that run off the page (or, for 'inner', up to the fold) from wherever the box puts them. */
+  to?: ('top' | 'bottom' | 'outer' | 'inner' | 'left' | 'right')[];
+  /** Spread layouts: the page whose box this is measured in. Missing = both pages as one. */
+  page?: PageSide;
+  /** Placed exactly: no share of the style's gap taken off its edges. */
+  flush?: boolean;
+  /** Photos: an instant print, with a white card around it and a caption on its foot. */
+  card?: boolean;
+  /** Words: what they are (the same key keeps its words from layout to layout)… */
+  key?: string;
+  /** Stays on the left when the layout is mirrored, in line with a headline across the page. */
+  stay?: boolean;
+  /** …and what to suggest there. */
+  prompt?: string | string[];
+  /** Type size, as a multiple of the role's. The words shrink to fit their box. */
+  size?: number;
+  tone?: TextTone;
+  italic?: boolean;
 }
 
 export interface LayoutTemplate {
@@ -52,7 +70,90 @@ const panel = (fill: NonNullable<SlotDef['fill']>, x: number, y: number, w: numb
 });
 const bleed = (x: number, y: number, w: number, h: number): SlotDef => img(x, y, w, h, { box: 'bleed' });
 /** A caption line under a centred photo. */
-const under = (y: number, x = 0.1): SlotDef => txt('caption', x, y, 1 - 2 * x, 0.06);
+const under = (y: number, x = 0.1): SlotDef => txt('caption', x, y, 1 - 2 * x, 0.06, { prompt: 'Add a caption' });
+
+// Magazine pages: photos on a shared grid, often running off the page, with words to set them off.
+type Edges = NonNullable<SlotDef['to']>;
+const ph = (x: number, y: number, w: number, h: number, to?: Edges, extra: Partial<SlotDef> = {}): SlotDef => img(x, y, w, h, { flush: true, ...(to ? { to } : {}), ...extra });
+const tx = (key: string, role: TextRole, x: number, y: number, w: number, h: number, prompt: string | string[], extra: Partial<SlotDef> = {}): SlotDef => ({
+  kind: 'text', role, key, prompt, box: 'content', x, y, w, h, align: 'left', keepAlign: true, flush: true, ...extra,
+});
+const HEADLINES = ['The long way round', 'Somewhere new', 'Slow mornings', 'What we remember', 'Golden hour', 'Days like these', 'A good long lunch'];
+const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
+const PLATES = ROMAN.map((n) => `Plate ${n}`);
+/** Places that count up through the book. */
+export const COUNTED = ['number', 'plate'];
+const QUOTES = ['“The best days had no plan at all.”', '“Let’s come back.”', '“I’d do it all again.”'];
+const INTRO = 'Set the scene in a sentence or two: where you were, who was there, what made it good.';
+const CAPTION = 'Add a caption: who, where, when';
+const headline = (x: number, y: number, w: number, h: number, size = 1.2, extra: Partial<SlotDef> = {}) => tx('headline', 'title', x, y, w, h, HEADLINES, { size, ...extra });
+const kicker = (x: number, y: number, w: number, extra: Partial<SlotDef> = {}) => tx('kicker', 'label', x, y, w, 0.04, 'Place · Month', extra);
+const intro = (x: number, y: number, w: number, h: number, extra: Partial<SlotDef> = {}) => tx('intro', 'body', x, y, w, h, INTRO, extra);
+const note = (x: number, y: number, w: number, h: number, extra: Partial<SlotDef> = {}) => txt('caption', x, y, w, h, { align: 'left', keepAlign: true, flush: true, prompt: CAPTION, ...extra });
+const card = (x: number, y: number, w: number, h: number, anchor: [number, number] = [0.5, 0.5]): SlotDef => ph(x, y, w, h, undefined, { fit: 0.83, anchor, card: true });
+
+const MAGAZINE: LayoutTemplate[] = [
+  // ---- one photo
+  { id: 'hero-note', name: 'Top photo and a note', scope: 'page', imageCount: 1, slots: [ph(0, 0, 1, 0.86, ['top', 'outer', 'inner']), kicker(0, 0.91, 0.3), note(0.36, 0.905, 0.6, 0.095)] },
+  { id: 'corner-photo', name: 'Off the top corner', scope: 'page', imageCount: 1, mirrorOnLeft: true, slots: [ph(0.14, 0, 0.86, 0.86, ['top', 'outer']), note(0.14, 0.905, 0.86, 0.095)] },
+  { id: 'column-note', name: 'Tall photo and a column', scope: 'page', imageCount: 1, mirrorOnLeft: true, slots: [ph(0.37, 0, 0.63, 1, ['top', 'outer', 'bottom']), kicker(0, 0, 0.32), tx('headline', 'heading', 0, 0.06, 0.32, 0.4, HEADLINES, { size: 1.3 }), intro(0, 0.66, 0.32, 0.34)] },
+  { id: 'quote-photo', name: 'Quote and a corner photo', scope: 'page', imageCount: 1, mirrorOnLeft: true, slots: [tx('quote', 'quote', 0, 0, 1, 0.4, QUOTES, { size: 1.8 }), ph(0.4, 0.46, 0.6, 0.54, ['outer', 'bottom']), note(0, 0.9, 0.34, 0.1)] },
+  { id: 'headline-low', name: 'Headline at the foot', scope: 'page', imageCount: 1, mirrorOnLeft: true, slots: [ph(0.3, 0, 0.7, 0.62, ['top', 'outer']), kicker(0, 0, 0.26), headline(0, 0.67, 1, 0.33, 1.8)] },
+  { id: 'hairline', name: 'Inside a hairline', scope: 'page', imageCount: 1, slots: [panel('outline', 0, 0, 1, 1), ph(0.035, 0.035, 0.93, 0.93)] },
+  { id: 'plate', name: 'Numbered plate', scope: 'page', imageCount: 1, slots: [tx('plate', 'body', 0, 0, 1, 0.05, PLATES, { align: 'center', italic: true, size: 1.2 }), panel('accent', 0, 0.075, 1, 0.0018), ph(0.14, 0.13, 0.72, 0.7, undefined, { fit: 0.82 }), tx('caption', 'caption', 0.15, 0.875, 0.7, 0.07, 'Add a caption', { align: 'center', italic: true, size: 1.2 }), panel('accent', 0, 0.9975, 1, 0.0018)] },
+  { id: 'wide-plate', name: 'Wide plate', scope: 'page', imageCount: 1, slots: [tx('plate', 'body', 0, 0, 1, 0.05, PLATES, { italic: true, size: 1.2 }), panel('accent', 0, 0.075, 1, 0.0018), ph(0, 0.13, 1, 0.68, ['outer']), tx('caption', 'caption', 0, 0.85, 0.6, 0.08, 'Add a caption', { italic: true, size: 1.2 }), panel('accent', 0, 0.9975, 1, 0.0018)] },
+  { id: 'panel-word', name: 'Headline and an edge photo', scope: 'page', imageCount: 1, mirrorOnLeft: true, slots: [ph(0.36, 0, 0.64, 0.5, ['top', 'outer']), kicker(0, 0, 0.3), headline(0, 0.55, 1, 0.3, 1.75), intro(0, 0.87, 0.6, 0.13, { stay: true })] },
+  { id: 'offset-panel', name: 'Over a colour panel', scope: 'page', imageCount: 1, mirrorOnLeft: true, slots: [panel('accent', 0.4, 0, 0.6, 1, { to: ['top', 'outer', 'bottom'] }), ph(0, 0.1, 0.82, 0.8), note(0, 0.93, 0.36, 0.07)] },
+  { id: 'milestone', name: 'Milestone', scope: 'page', imageCount: 1, slots: [panel('soft', 0, 0, 1, 1, { to: ['top', 'outer', 'bottom', 'inner'] }), tx('number', 'title', 0, 0, 0.6, 0.48, ROMAN.map((_, i) => String(i + 1)), { size: 5 }), tx('month', 'label', 0, 0.48, 0.4, 0.05, 'Month'), tx('list', 'body', 0, 0.56, 0.4, 0.44, 'First smile\nLoves\nSleeps\nSays'), ph(0.46, 0.44, 0.54, 0.56)] },
+  { id: 'poster-page', name: 'Colour page with a headline', scope: 'page', imageCount: 1, slots: [panel('accent', 0, 0, 1, 1, { to: ['top', 'outer', 'bottom', 'inner'] }), headline(0, 0, 1, 0.26, 1.7, { tone: 'onAccent' }), ph(0, 0.3, 1, 0.7)] },
+  { id: 'journal-page', name: 'Journal page', scope: 'page', imageCount: 1, slots: [headline(0, 0, 1, 0.14, 1.3), kicker(0, 0.145, 0.7), ph(0.04, 0.23, 0.92, 0.54, undefined, { rotationDeg: -1.2 }), tx('intro', 'body', 0, 0.83, 1, 0.17, 'What happened today? Where you went, what you ate, who made you laugh.')] },
+  // ---- two
+  { id: 'stack-note', name: 'Feature page', scope: 'page', imageCount: 2, mirrorOnLeft: true, slots: [ph(0, 0, 1, 0.54, ['top', 'outer', 'inner']), ph(0, 0.58, 0.42, 0.42), headline(0.48, 0.58, 0.52, 0.22, 1), intro(0.48, 0.82, 0.52, 0.18)] },
+  { id: 'stair', name: 'Stepped pair', scope: 'page', imageCount: 2, mirrorOnLeft: true, slots: [ph(0, 0, 0.48, 0.63, ['top']), ph(0.28, 0.66, 0.72, 0.34, ['outer', 'bottom']), headline(0.54, 0.28, 0.46, 0.34, 1.1), note(0, 0.68, 0.24, 0.2)] },
+  { id: 'twin-tall', name: 'Two halves, edge to edge', scope: 'page', imageCount: 2, slots: [ph(0, 0, 0.4925, 1, ['top', 'bottom', 'inner']), ph(0.5075, 0, 0.4925, 1, ['top', 'bottom', 'outer'])] , mirrorOnLeft: true },
+  { id: 'band-head', name: 'Band of two, headline above', scope: 'page', imageCount: 2, mirrorOnLeft: true, slots: [headline(0, 0, 1, 0.27, 1.6), ph(0, 0.32, 0.47, 0.5), ph(0.5, 0.32, 0.5, 0.5, ['outer']), kicker(0, 0.86, 0.5, { stay: true })] },
+  { id: 'band-note', name: 'Band of two, note below', scope: 'page', imageCount: 2, mirrorOnLeft: true, slots: [ph(0, 0.32, 0.47, 0.5), ph(0.5, 0.32, 0.5, 0.5, ['outer']), note(0, 0.86, 0.6, 0.12)] },
+  // ---- three
+  { id: 'hero-two-note', name: 'Top photo, two below', scope: 'page', imageCount: 3, slots: [ph(0, 0, 1, 0.58, ['top', 'outer', 'inner']), ph(0, 0.61, 0.37, 0.39), ph(0.4, 0.61, 0.37, 0.39), note(0.8, 0.615, 0.2, 0.38)] },
+  { id: 'strips-note', name: 'Three strips and a line', scope: 'page', imageCount: 3, slots: [ph(0, 0, 0.32, 0.76, ['top']), ph(0.34, 0, 0.32, 0.76, ['top']), ph(0.68, 0, 0.32, 0.76, ['top']), headline(0, 0.81, 1, 0.19, 1)] },
+  { id: 'three-portraits', name: 'Three portraits', scope: 'page', imageCount: 3, slots: [kicker(0, 0, 0.6), ...[0, 1, 2].map((i) => ph(i * 0.345, 0.14, 0.31, 0.6)), note(0, 0.78, 0.5, 0.1)] },
+  { id: 'tiles-word', name: 'Tiles with a headline', scope: 'page', imageCount: 3, mirrorOnLeft: true, slots: [panel('accent', 0.55, 0.4, 0.45, 0.6, { to: ['outer', 'bottom'] }), ph(0, 0, 0.55, 0.62, ['top', 'inner']), ph(0.55, 0, 0.45, 0.4, ['top', 'outer']), ph(0, 0.62, 0.55, 0.38, ['bottom', 'inner']), headline(0.61, 0.46, 0.39, 0.48, 1.1, { tone: 'onAccent' })] },
+  // ---- four and six
+  { id: 'grid-note', name: 'Four and a note', scope: 'page', imageCount: 4, slots: [...[[0, 0], [0.515, 0], [0, 0.45], [0.515, 0.45]].map(([x, y]) => ph(x, y, 0.485, 0.42)), note(0, 0.91, 0.7, 0.09, { prompt: 'Clockwise from top left: who, where, when' })] },
+  { id: 'specimens', name: 'Table of six', scope: 'page', imageCount: 6, slots: [tx('table', 'body', 0, 0, 0.7, 0.05, 'Collected along the way', { italic: true, size: 1.2 }), panel('accent', 0, 0.075, 1, 0.0018), ...Array.from({ length: 6 }, (_, i) => ph((i % 3) * 0.345, 0.12 + Math.floor(i / 3) * 0.43, 0.31, 0.4)), panel('accent', 0, 0.9975, 1, 0.0018)] },
+  // ---- instant prints, hung straight
+  { id: 'card-giant', name: 'One large instant print', scope: 'page', imageCount: 1, slots: [card(0.02, 0.01, 0.96, 0.98)] },
+  { id: 'card-note', name: 'Instant print and a headline', scope: 'page', imageCount: 1, mirrorOnLeft: true, slots: [headline(0, 0, 1, 0.24, 1.5), intro(0, 0.3, 0.29, 0.4), card(0.34, 0.27, 0.66, 0.73, [1, 1])] },
+  { id: 'card-pair', name: 'Two instant prints and a headline', scope: 'page', imageCount: 2, slots: [headline(0, 0, 1, 0.26, 1.5), card(0, 0.34, 0.485, 0.6, [0, 0]), card(0.515, 0.34, 0.485, 0.6, [1, 0])] },
+  { id: 'card-stack', name: 'Cascade of instant prints', scope: 'page', imageCount: 3, mirrorOnLeft: true, slots: [card(0, 0, 0.5, 0.58, [0, 0]), card(0.24, 0.2, 0.5, 0.58, [0, 0]), card(0.48, 0.4, 0.52, 0.6, [0, 0])] },
+  { id: 'card-wall', name: 'Wall of six instant prints', scope: 'page', imageCount: 6, slots: Array.from({ length: 6 }, (_, i) => card((i % 3) * 0.345, 0.08 + Math.floor(i / 3) * 0.44, 0.31, 0.4)) },
+  // ---- title page
+  { id: 'title-head', name: 'Title above a photo', scope: 'page', imageCount: 1, special: 'title', slots: [txt('title', 0, 0, 1, 0.22, { align: 'left', size: 1.6 }), txt('subtitle', 0, 0.25, 0.8, 0.05, { align: 'left' }), ph(0, 0.34, 1, 0.66, ['outer', 'inner', 'bottom'])] },
+];
+
+/** Both pages as one composition: a photo may run across the fold. */
+const MAGAZINE_SPREADS: LayoutTemplate[] = [
+  { id: 'feature', name: 'Feature opener', scope: 'spread', imageCount: 2, slots: [
+    ph(0, 0, 0.63, 1, ['left', 'top', 'bottom']), ph(0.27, 0.66, 0.73, 0.34, undefined, { page: 'right' }),
+    kicker(0.27, 0, 0.7, { page: 'right' }), headline(0.27, 0.05, 0.73, 0.36, 1.5, { page: 'right' }), intro(0.27, 0.44, 0.6, 0.18, { page: 'right' }),
+  ] },
+  { id: 'wide-story', name: 'Wide photo and a column', scope: 'spread', imageCount: 2, slots: [
+    ph(0.3, 0, 0.7, 0.82, ['top', 'right']), ph(0, 0.5, 0.54, 0.32, undefined, { page: 'left' }),
+    kicker(0, 0, 0.5, { page: 'left' }), headline(0, 0.06, 0.54, 0.36, 1.5, { page: 'left' }), note(0, 0.87, 0.6, 0.1, { page: 'right' }),
+  ] },
+  { id: 'cinema', name: 'Centre photo, dark sides', scope: 'spread', imageCount: 1, slots: [
+    ph(0.15, 0, 0.7, 1, ['top', 'bottom']), kicker(0, 0.95, 0.24, { page: 'left' }), note(0.77, 0.86, 0.23, 0.14, { page: 'right' }),
+  ] },
+];
+
+/** A spread layout the other way round. */
+const turned = (t: LayoutTemplate): LayoutTemplate => ({
+  ...t, id: `${t.id}-turned`, name: `${t.name}, turned`,
+  slots: t.slots.map((s) => ({
+    ...s, x: 1 - s.x - s.w, ...(s.page ? { page: s.page === 'left' ? 'right' : 'left' } : {}),
+    ...(s.to ? { to: s.to.map((e) => (e === 'left' ? 'right' : e === 'right' ? 'left' : e)) } : {}), ...(s.anchor ? { anchor: [1 - s.anchor[0], s.anchor[1]] } : {}),
+  })),
+});
 
 // Pages designed to face each other: the book templates pair these up (see core/arrangements).
 // Frames keep to a few shapes and share edges, centre lines and baselines, so two of them side by
@@ -69,7 +170,7 @@ const DESIGNED: LayoutTemplate[] = [
   { id: 'keepsake', name: 'Keepsake', scope: 'page', imageCount: 1, slots: [img(0.24, 0.14, 0.52, 0.58, { fit: 0.8 }), under(0.82)] },
   { id: 'duo-tall', name: 'Two tall portraits', scope: 'page', imageCount: 2, slots: [img(0, 0.08, 0.485, 0.78, { fit: 0.64, anchor: [1, 0.5] }), img(0.515, 0.08, 0.485, 0.78, { fit: 0.64, anchor: [0, 0.5] }), under(0.9)] },
   // ---- field notebook: a specimen, its details, and room to write
-  { id: 'specimen', name: 'Photo over notes', scope: 'page', imageCount: 1, slots: [img(0, 0, 1, 0.7, { fit: 1.4, anchor: [0.5, 0] }), txt('caption', 0, 0.76, 1, 0.08, { align: 'left', keepAlign: true })] },
+  { id: 'specimen', name: 'Photo over notes', scope: 'page', imageCount: 1, slots: [ph(0, 0, 1, 0.7), txt('caption', 0, 0.76, 1, 0.1, { align: 'left', keepAlign: true, prompt: CAPTION })] },
   { id: 'notes-column', name: 'Column and notes', scope: 'page', imageCount: 3, mirrorOnLeft: true, slots: [0, 1, 2].map((i) => img(0.56, i * 0.345, 0.44, 0.31, { fit: 1.25, anchor: [1, 0.5] })).concat(txt('caption', 0, 0, 0.5, 0.1, { align: 'left', keepAlign: true })) },
   { id: 'hero-strip', name: 'Hero and three details', scope: 'page', imageCount: 4, slots: [img(0, 0, 1, 0.64), ...[0, 1, 2].map((i) => img(i / 3, 0.64, 1 / 3, 0.36))] },
   { id: 'hero-column', name: 'Hero and column of three', scope: 'page', imageCount: 4, mirrorOnLeft: true, slots: [img(0, 0, 0.68, 1), ...[0, 1, 2].map((i) => img(0.68, i / 3, 0.32, 1 / 3))] },
@@ -110,13 +211,13 @@ const DESIGNED: LayoutTemplate[] = [
   // ---- colour panels, with photos set into them or straddling an edge
   { id: 'block-full', name: 'Photo on a colour page', scope: 'page', imageCount: 1, slots: [panel('accent', 0, 0, 1, 1, { box: 'bleed' }), img(0.1, 0.1, 0.8, 0.8, { fit: 1 })] },
   { id: 'block-side', name: 'Two over a colour edge', scope: 'page', imageCount: 2, mirrorOnLeft: true, slots: [panel('soft', 0.5, 0, 0.5, 1, { box: 'bleed' }), img(0.12, 0.02, 0.76, 0.47, { fit: 1.45, anchor: [0.5, 1] }), img(0.12, 0.51, 0.76, 0.47, { fit: 1.45, anchor: [0.5, 0] })] },
-  { id: 'block-foot', name: 'Photo over a colour foot', scope: 'page', imageCount: 1, slots: [panel('accent', 0, 0.6, 1, 0.4, { box: 'bleed' }), img(0, 0.06, 1, 0.76)] },
+  { id: 'block-foot', name: 'Photo over a colour foot', scope: 'page', imageCount: 1, slots: [panel('accent', 0, 0.6, 1, 0.4, { box: 'bleed' }), img(0, 0.04, 1, 0.72), headline(0, 0.82, 1, 0.18, 0.95, { tone: 'onAccent' })] },
   // ---- film
   { id: 'film-strips', name: 'Two film strips', scope: 'page', imageCount: 6, slots: [0.07, 0.53].flatMap((y) => [panel('soft', 0, y, 1, 0.035, { box: 'bleed', shape: 'film' }), panel('soft', 0, y + 0.365, 1, 0.035, { box: 'bleed', shape: 'film' }), ...[0, 1, 2].map((i) => bleed(i / 3, y + 0.047, 1 / 3, 0.306))]) },
   { id: 'film-frame', name: 'One film frame', scope: 'page', imageCount: 1, slots: [panel('soft', 0, 0.07, 1, 0.035, { box: 'bleed', shape: 'film' }), panel('soft', 0, 0.895, 1, 0.035, { box: 'bleed', shape: 'film' }), bleed(0, 0.117, 1, 0.766)] },
   // ---- stark: half the page, half the paper
-  { id: 'half-low', name: 'Lower half, to the edge', scope: 'page', imageCount: 1, slots: [bleed(0, 0.44, 1, 0.56), txt('caption', 0, 0.3, 1, 0.06, { align: 'left', keepAlign: true })] },
-  { id: 'half-outer', name: 'Outer half, to the edge', scope: 'page', imageCount: 1, mirrorOnLeft: true, slots: [bleed(0.46, 0, 0.54, 1), txt('caption', 0, 0.9, 0.38, 0.06, { align: 'left', keepAlign: true })] },
+  { id: 'half-low', name: 'Lower half, to the edge', scope: 'page', imageCount: 1, slots: [bleed(0, 0.44, 1, 0.56), headline(0, 0, 0.95, 0.28, 1.6), txt('caption', 0, 0.32, 1, 0.06, { align: 'left', keepAlign: true, prompt: CAPTION })] },
+  { id: 'half-outer', name: 'Outer half, to the edge', scope: 'page', imageCount: 1, mirrorOnLeft: true, slots: [bleed(0.46, 0, 0.54, 1), kicker(0, 0, 0.36), txt('caption', 0, 0.86, 0.38, 0.12, { align: 'left', keepAlign: true, prompt: CAPTION })] },
   // ---- title pages
   { id: 'title-small', name: 'Title with a small photo', scope: 'page', imageCount: 1, special: 'title', slots: [img(0.1, 0.06, 0.8, 0.48, { fit: 'photo', anchor: [0.5, 1] }), txt('title', 0, 0.6, 1, 0.14), txt('subtitle', 0, 0.76, 1, 0.06)] },
   { id: 'title-edge', name: 'Title under an edge photo', scope: 'page', imageCount: 1, special: 'title', slots: [bleed(0, 0, 1, 0.66), txt('title', 0, 0.76, 1, 0.14), txt('subtitle', 0, 0.91, 1, 0.06)] },
@@ -240,8 +341,10 @@ export const TEMPLATES: LayoutTemplate[] = [
     slots: [txt('heading', 0, 0.42, 1, 0.1), txt('subtitle', 0, 0.54, 1, 0.06)],
   },
   ...DESIGNED,
+  ...MAGAZINE,
   // ---- whole spread
   { id: 'panorama', name: 'Panorama across spread', scope: 'spread', imageCount: 1, slots: [img(0, 0, 1, 1, { box: 'bleed' })] },
+  ...MAGAZINE_SPREADS.flatMap((t) => [t, turned(t)]),
 ];
 
 export function template(id: string): LayoutTemplate | undefined {
@@ -250,6 +353,25 @@ export function template(id: string): LayoutTemplate | undefined {
 
 export function pageTemplatesFor(count: number): LayoutTemplate[] {
   return TEMPLATES.filter((t) => t.scope === 'page' && !t.special && t.imageCount === count);
+}
+
+/** Both pages' content boxes as one, across the fold. */
+function spreadContentRect(settings: BookSettings, style: BookStyle): Rect {
+  const l = pageContentRect('left', settings, style);
+  const r = pageContentRect('right', settings, style);
+  return { x: l.x, y: l.y, w: r.x + r.w - l.x, h: l.h };
+}
+
+/** Take some of a frame's edges out to the bleed, or to the fold. */
+function runOff(r: Rect, to: SlotDef['to'], side: PageSide | undefined, settings: BookSettings): Rect {
+  if (!to?.length) return r;
+  const page = side ? pageBleedRect(side, settings) : spreadBleedRect(settings);
+  const goes = (e: 'left' | 'right') => to.includes(e) || to.includes((side === 'left') === (e === 'left') ? 'outer' : 'inner');
+  const x0 = goes('left') ? page.x : r.x;
+  const x1 = goes('right') ? page.x + page.w : r.x + r.w;
+  const y0 = to.includes('top') ? page.y : r.y;
+  const y1 = to.includes('bottom') ? page.y + page.h : r.y + r.h;
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
 }
 
 /** The largest frame of this shape inside `r`, placed at `anchor`. */
@@ -275,23 +397,21 @@ export interface ResolvedSlot {
 export function resolveTemplate(t: LayoutTemplate, target: PageSide | 'spread', settings: BookSettings, style: BookStyle): ResolvedSlot[] {
   const mirror = t.mirrorOnLeft && target === 'left';
   return t.slots.map((slot) => {
-    const box =
-      target === 'spread'
-        ? spreadBleedRect(settings)
-        : slot.box === 'bleed'
-          ? pageBleedRect(target, settings)
-          : pageContentRect(target, settings, style);
-    const fx = mirror ? 1 - slot.x - slot.w : slot.x;
+    const side = target === 'spread' ? slot.page : target;
+    const box = side
+      ? slot.box === 'bleed' ? pageBleedRect(side, settings) : pageContentRect(side, settings, style)
+      : slot.box === 'bleed' ? spreadBleedRect(settings) : spreadContentRect(settings, style);
+    const fx = mirror && !slot.stay ? 1 - slot.x - slot.w : slot.x;
     const half = style.gapMm / 2;
     const eps = 1e-6;
     // Gaps only apply between slots, never at the outer edge of the box, and not to text.
-    const applyGap = slot.kind === 'image';
+    const applyGap = slot.kind === 'image' && !slot.flush;
     const left = box.x + fx * box.w + (applyGap && fx > eps ? half : 0);
     const right = box.x + (fx + slot.w) * box.w - (applyGap && fx + slot.w < 1 - eps ? half : 0);
     const top = box.y + slot.y * box.h + (applyGap && slot.y > eps ? half : 0);
     const bottom = box.y + (slot.y + slot.h) * box.h - (applyGap && slot.y + slot.h < 1 - eps ? half : 0);
     const rot = slot.rotationDeg ?? 0;
-    const whole = { x: left, y: top, w: right - left, h: bottom - top };
+    const whole = runOff({ x: left, y: top, w: right - left, h: bottom - top }, slot.to, side, settings);
     const anchor: [number, number] | undefined = slot.anchor && mirror ? [1 - slot.anchor[0], slot.anchor[1]] : slot.anchor;
     return {
       ...(anchor ? { anchor } : {}),

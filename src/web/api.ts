@@ -1,4 +1,4 @@
-import type { BookDocument, BookTemplateOptions, ImageElement, PhotoAsset, PreflightIssue, SavedPhoto, SavedTemplate } from '../core';
+import type { PhotoArt, BookDocument, BookTemplateOptions, ImageElement, PhotoAsset, PreflightIssue, SavedPhoto, SavedTemplate } from '../core';
 
 // Thin client for the local API (same origin; Vite proxies /api to 127.0.0.1 in development).
 
@@ -190,6 +190,9 @@ export const api = {
 export const shelfPreviewUrl = (path: string) => `/api/shelf/preview?path=${encodeURIComponent(path)}`;
 
 export const thumbUrl = (assetId: string, size: 's' | 'm' = 's') => `/api/assets/${assetId}/thumb?size=${size}&v=2`;
+
+/** …or with an effect on it (cut paper, halftone…). */
+export const photoUrl = (assetId: string, size: 's' | 'm', art?: PhotoArt) => (art ? `/api/assets/${assetId}/art?size=${size}&v=2&fx=${encodeURIComponent(JSON.stringify(art))}` : thumbUrl(assetId, size));
 
 export const savedThumbUrl = (id: string) => `/api/saved-photos/${id}/thumb`;
 export const savedFileUrl = (id: string) => `/api/saved-photos/${id}/file`;

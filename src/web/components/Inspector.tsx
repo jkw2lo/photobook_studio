@@ -678,6 +678,12 @@ function TextControls({ el, spreadId, part }: { el: TextElement; spreadId: strin
   if (part === 'effects') return <TextEffectsPart el={el} spreadId={spreadId} />;
   return (
     <>
+      {el.placeholder && (
+        <div className="placeholder-note">
+          <span>Suggested words. They don’t print until you change them.</span>
+          <button className="link small" onClick={() => upd('Keep these words', { text: el.text })}>Keep these</button>
+        </div>
+      )}
       <textarea
         className="text-input" value={el.text} rows={3}
         onChange={(e) => useEditor.getState().gesture((d) => updateElement(d, spreadId, el.id, { text: e.target.value }))}

@@ -1,6 +1,7 @@
 import sharp, { type Sharp } from 'sharp';
+import { artFile } from './art';
 import {
-  elementPlacement, gradeSteps, gradientAt, isNeutralChain, photoDetail, softEdgeMm, sourceRegion, stopAt, vignetteStops, washStops, washesOf,
+  artOf, cleanArt, elementPlacement, gradeSteps, gradientAt, isNeutralChain, photoDetail, softEdgeMm, sourceRegion, stopAt, vignetteStops, washStops, washesOf,
   type ColorGrade, type GradeStep, type GradientStop, type ImageElement, type PhotoAsset, type Rect, type WashBlend,
 } from '../core';
 
@@ -122,7 +123,15 @@ function fadeEdges(p: Pixels, px: number): void {
  * Draw a frame's photo at up to `perMm` pixels to the millimetre (never more than the original
  * has). `grades`: the colour grades on it, in order. Null when none of the photo shows.
  */
-export async function renderPhoto(el: ImageElement, { asset, workPath }: ExportAsset, perMm: number, grades: (ColorGrade | undefined)[]): Promise<RenderedPhoto | null> {
+export async function renderPhoto(el: ImageElement, entry: ExportAsset, perMm: number, grades: (ColorGrade | undefined)[]): Promise<RenderedPhoto | null> {
+  let { asset, workPath } = entry;
+  // Redrawn first, whole; everything else happens to that picture instead.
+  const art = cleanArt(artOf(grades));
+  if (art && elementPlacement(el, asset).visible) {
+    const made = await artFile(workPath, art, 'print', !!asset.analysis?.transparent);
+    asset = { ...asset, widthPx: made.width, heightPx: made.height };
+    workPath = made.path;
+  }
   const { box, placement, visible } = elementPlacement(el, asset);
   if (!visible) return null;
   // The part of the original that's needed, in its own pixels.
