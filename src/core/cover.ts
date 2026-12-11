@@ -4,6 +4,8 @@ import { aspectOf, dateRangeOf } from './curation';
 import { makeImageElement, makeShapeElement, makeTextElement, textSizeFor } from './layout';
 import { pageCountOf, printer } from './printers';
 import { newId } from './random';
+import { DEFAULT_ACCENT } from './styles';
+import { fitInside } from './templates';
 import { coverDims, coverGeometry } from './surface';
 import { areaFilledBy, coverAreas, coverFrame, type CoverFrame } from './areas';
 import { MM_PER_PT } from './units';
@@ -22,11 +24,31 @@ export const COVER_TEMPLATES: CoverTemplate[] = [
   { id: 'cover-wrap', name: 'Wraparound photo', description: 'One photo across back, spine and front. Best with a wide landscape; title on a paper-colour panel.' },
   { id: 'cover-plate', name: 'Bookplate', description: 'Photo fills the front, with the title on a framed plate in the middle.' },
   { id: 'cover-type', name: 'Just the title', description: 'No photo on the front: the title in large type on the book’s accent colour.' },
+  { id: 'cover-gallery', name: 'Gallery', description: 'A small photo, whole and uncropped, on a lot of paper.' },
+  { id: 'cover-keyline', name: 'Hairline frame', description: 'An upright photo and the title inside a fine line.' },
+  { id: 'cover-headline', name: 'Headline', description: 'The title large at the top, the photo running off the bottom.' },
+  { id: 'cover-horizon', name: 'Horizon', description: 'The photo in a band across the middle, the title above it.' },
+  { id: 'cover-split', name: 'Split', description: 'Half photo, half paper, with the title at the foot.' },
+  { id: 'cover-block', name: 'Colour block', description: 'A square photo set over a block of the accent colour.' },
+  { id: 'cover-snapshot', name: 'Snapshot', description: 'A tilted print taped to the cover.' },
+  { id: 'cover-prints', name: 'Instant prints', description: 'Three instant photos in a fan.' },
+  { id: 'cover-circle', name: 'Circle', description: 'One round photo.' },
+  { id: 'cover-oval', name: 'Cameo', description: 'An oval photo in a fine ring.' },
+  { id: 'cover-arch', name: 'Arch', description: 'The photo cut to an arch, standing above the title.' },
+  { id: 'cover-deco', name: 'Deco title', description: 'No photo: the title inside double lines of the accent colour.' },
+  { id: 'cover-mosaic', name: 'Mosaic', description: 'Four photos edge to edge, the title on a square in the middle.' },
+  { id: 'cover-yearbook', name: 'Yearbook', description: 'A grid of six photos over the title.' },
+  { id: 'cover-film', name: 'Film strip', description: 'A strip of three frames across the front.' },
 ];
+
+/** How many photos a cover can show on its front. */
+const FRONT_PHOTOS: Record<string, number> = { 'cover-prints': 3, 'cover-mosaic': 4, 'cover-yearbook': 6, 'cover-film': 3 };
 
 export interface CoverPhotos {
   front?: PhotoAsset | null;
   back?: PhotoAsset | null;
+  /** Others to choose from, for covers that show several. */
+  more?: PhotoAsset[];
 }
 
 /** White or near-black, whichever reads on this colour. */
@@ -39,6 +61,148 @@ function readableOn(hex: string): string {
 export function spineTextAllowed(doc: BookDocument): boolean {
   const S = coverDims(doc).spine.mm;
   return S >= 6 && pageCountOf(doc) >= printer(doc.settings.printerId).spineTextMinPages;
+}
+
+/** The largest size (up to `most` pt) at which the title fits its box, and how tall it comes out, from a rough measure of the type. */
+function fitTitle(doc: BookDocument, text: string, box: { w: number; h: number }, most: number): { pt: number; heightMm: number } {
+  const st = doc.style.textStyles.title;
+  const em = (st.uppercase ? 0.63 : 0.52) + Math.max(0, st.letterSpacingEm);
+  for (let pt = most; pt > 8; pt -= 1) {
+    const perLine = Math.floor(box.w / (pt * MM_PER_PT * em));
+    let lines = 1;
+    let used = 0;
+    let ok = true;
+    for (const word of text.split(/\s+/)) {
+      if (word.length > perLine) ok = false;
+      if (used && used + 1 + word.length > perLine) {
+        lines++;
+        used = word.length;
+      } else used += (used ? 1 : 0) + word.length;
+    }
+    const heightMm = lines * pt * MM_PER_PT * Math.max(1, st.lineHeight);
+    if (ok && heightMm <= box.h) return { pt: Math.round(pt * 2) / 2, heightMm };
+  }
+  return { pt: 8, heightMm: 8 * MM_PER_PT };
+}
+
+type Box = [x: number, y: number, w: number, h: number];
+
+/** What the designed covers draw with. Boxes are fractions of the front cover; 0 and 1 run off the edge. */
+interface FrontPainter {
+  /** Front cover width ÷ height. */
+  ratio: number;
+  accent: string;
+  paper: string;
+  ink: string;
+  /** Text colour that reads on the accent. */
+  onAccent: string;
+  photos: PhotoAsset[];
+  photo: (i: number, box: Box, o?: { fit?: number | 'photo'; anchor?: [number, number]; rot?: number; mask?: string; border?: number; shadow?: boolean }) => Element;
+  shape: (box: Box, fill: string, o?: { stroke?: string; strokeMm?: number; shape?: string; rot?: number; opacity?: number; fit?: number; shadow?: boolean }) => Element;
+  /** Title and subtitle in one column. */
+  words: (box: Box, o?: { align?: 'left' | 'center'; color?: string; most?: number; middle?: boolean }) => Element[];
+}
+
+function frontPainter(doc: BookDocument, templateId: string, photos: CoverPhotos): FrontPainter {
+  const { panelW: W, panelH: H, wrap, safe, spine } = coverDims(doc);
+  const X = W + spine.mm;
+  const accent = doc.style.accentColor ?? DEFAULT_ACCENT;
+  const list = [photos.front, ...(photos.more ?? []).filter((p) => p.id !== photos.back?.id), photos.back].filter((p, i, all): p is PhotoAsset => !!p && all.findIndex((q) => q?.id === p.id) === i);
+  const want = FRONT_PHOTOS[templateId] ?? 1;
+  // At an edge of the front, go on to the wrap; the spine side stops at the fold.
+  const rect = ([x, y, w, h]: Box) => {
+    const [x0, y0] = [X + x * W, y <= 0 ? -wrap : y * H];
+    const [x1, y1] = [x + w >= 1 ? X + W + wrap : X + (x + w) * W, y + h >= 1 ? H + wrap : (y + h) * H];
+    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+  };
+  const onEdge = ([x, y, w, h]: Box) => y <= 0 || x + w >= 1 || y + h >= 1;
+  return {
+    ratio: W / H, accent, paper: doc.style.background, ink: doc.style.textColor, onAccent: readableOn(accent), photos: list.slice(0, want),
+    photo: (i, box, o = {}) => {
+      const p = list[i] ?? null;
+      const shape = o.fit === 'photo' ? Math.max(0.66, Math.min(1.6, p ? aspectOf(p) : 1.25)) : o.fit;
+      const el = makeImageElement(doc, p, shape ? fitInside(rect(box), shape, o.anchor) : rect(box), o.rot ?? 0, onEdge(box));
+      return {
+        ...el, borderMm: o.mask || onEdge(box) ? 0 : o.border ?? el.borderMm,
+        ...(o.mask ? { mask: { kind: 'shape' as const, shape: o.mask } } : {}),
+        ...(o.shadow ? { photoShadow: { color: '#000000', opacity: 0.28, dxMm: 0.6, dyMm: 1.2, blurMm: 2.5 } } : {}),
+      };
+    },
+    shape: (box, fill, o = {}) => ({
+      ...makeShapeElement(o.fit ? fitInside(rect(box), o.fit) : rect(box), fill, o.opacity ?? 1), rotationDeg: o.rot ?? 0,
+      ...(o.stroke ? { strokeColor: o.stroke, strokeWidthMm: o.strokeMm ?? 0.35 } : {}), ...(o.shape ? { shape: o.shape } : {}),
+      ...(o.shadow ? { shadow: { color: '#000000', dxMm: 0.5, dyMm: 0.9, opacity: 0.22 } } : {}),
+    }),
+    words: ([x, y, w, h], o = {}) => {
+      const inset = Math.max(x * W, safe);
+      const bx = { x: X + inset, y: y * H, w: Math.min((x + w) * W, W - safe) - inset, h: h * H };
+      const sub = doc.subtitle || '';
+      const subH = sub ? H * 0.06 : 0;
+      const gap = sub ? H * 0.015 : 0;
+      const title = doc.title || 'Untitled';
+      const fit = fitTitle(doc, title, { w: bx.w, h: bx.h - subH - gap }, (o.most ?? 1.6) * textSizeFor('title', doc));
+      const top = o.middle ? bx.y + (bx.h - fit.heightMm - subH - gap) / 2 : bx.y;
+      const paint = o.color ? { color: o.color, styleLinked: false } : {};
+      const t = { ...makeTextElement(doc, 'title', title, { ...bx, y: top, h: fit.heightMm }, { align: o.align }), fontSizePt: fit.pt, ...paint };
+      return sub ? [t, { ...makeTextElement(doc, 'subtitle', sub, { ...bx, y: top + fit.heightMm + gap, h: subH }, { align: o.align }), ...paint }] : [t];
+    },
+  };
+}
+
+/** Covers drawn only on the front; the back and spine are the same for all of them. */
+const DESIGNED_COVERS: Record<string, (p: FrontPainter) => Element[]> = {
+  'cover-gallery': (p) => [p.photo(0, [0.2, 0.14, 0.6, 0.44], { fit: 'photo', anchor: [0.5, 1] }), ...p.words([0.1, 0.65, 0.8, 0.2], { most: 1.1 })],
+  'cover-keyline': (p) => [p.shape([0.07, 0.07 * p.ratio, 0.86, 1 - 0.14 * p.ratio], 'none', { stroke: p.ink }), p.photo(0, [0.22, 0.15, 0.56, 0.5], { fit: 0.8 }), ...p.words([0.14, 0.7, 0.72, 0.18], { most: 1.3 })],
+  'cover-headline': (p) => [p.photo(0, [0, 0.36, 1, 0.64]), p.shape([0.08, 0.1, 0.12, 0.006], p.accent), ...p.words([0.08, 0.13, 0.84, 0.2], { align: 'left', most: 1.9 })],
+  'cover-horizon': (p) => [p.photo(0, [0, 0.36, 1, 0.4]), ...p.words([0.1, 0.12, 0.8, 0.2], { most: 1.5 })],
+  'cover-split': (p) => [p.photo(0, [0.46, 0, 0.54, 1]), ...p.words([0.06, 0.62, 0.37, 0.3], { align: 'left', most: 1.6 })],
+  'cover-block': (p) => [p.shape([0, 0.4, 1, 0.6], p.accent), p.photo(0, [0.14, 0.1, 0.72, 0.58], { fit: 1.15 }), ...p.words([0.1, 0.73, 0.8, 0.2], { color: p.onAccent, most: 1.7 })],
+  'cover-snapshot': (p) => [p.photo(0, [0.1, 0.1, 0.8, 0.54], { fit: 1.3, rot: -3, border: 3, shadow: true }), p.shape([0.4, 0.055, 0.2, 0.045], p.accent, { rot: 2, opacity: 0.55 }), ...p.words([0.1, 0.7, 0.8, 0.2], { most: 1.9 })],
+  'cover-prints': (p) => {
+    // Cards with a wide foot; the front photo's goes on last, over the others.
+    const card = (i: number, x0: number, y: number, w0: number, rot: number) => {
+      // On a wide cover the cards shrink, so the title stays clear of them.
+      const w = Math.min(w0, (w0 / 0.42) * (0.5 / (1.18 * p.ratio)));
+      const x = x0 + (w0 - w) / 2 + (0.29 - x0) * (1 - w / w0) * 0.6;
+      const h = w * p.ratio * 1.18;
+      const pad = w * 0.06;
+      return [p.shape([x, y, w, h], '#fdfcf8', { rot, shadow: true }), tilted(p.photo(i, [x + pad, y + pad * p.ratio, w - 2 * pad, (w - 2 * pad) * p.ratio], { border: 0 }), p.shape([x, y, w, h], ''), rot)];
+    };
+    const n = p.photos.length;
+    return [...(n > 1 ? card(1, 0.07, 0.2, 0.4, -9) : []), ...(n > 2 ? card(2, 0.53, 0.2, 0.4, 8) : []), ...card(0, 0.29, 0.13, 0.42, -1), ...p.words([0.1, 0.72, 0.8, 0.18], { most: 1.6 })];
+  },
+  'cover-circle': (p) => [p.photo(0, [0.15, 0.1, 0.7, 0.56], { fit: 1, mask: 'circle' }), ...p.words([0.1, 0.72, 0.8, 0.18], { most: 1.5 })],
+  'cover-oval': (p) => [p.shape([0.2, 0.08, 0.6, 0.6], 'none', { shape: 'circle', fit: 0.78, stroke: p.accent, strokeMm: 0.4 }), p.photo(0, [0.225, 0.105, 0.55, 0.55], { fit: 0.78, mask: 'circle' }), ...p.words([0.1, 0.74, 0.8, 0.18], { most: 1.5 })],
+  'cover-arch': (p) => [p.photo(0, [0.2, 0.1, 0.6, 0.58], { fit: 0.78, anchor: [0.5, 1], mask: 'arch' }), ...p.words([0.1, 0.74, 0.8, 0.18], { most: 1.5 })],
+  'cover-deco': (p) => {
+    const frame = (m: number): Box => [m, m * p.ratio, 1 - 2 * m, 1 - 2 * m * p.ratio];
+    return [p.shape(frame(0.07), 'none', { stroke: p.accent, strokeMm: 0.6 }), p.shape(frame(0.09), 'none', { stroke: p.accent, strokeMm: 0.25 }), p.shape([0.4, 0.3, 0.2, 0.004], p.accent), p.shape([0.4, 0.7, 0.2, 0.004], p.accent), ...p.words([0.15, 0.33, 0.7, 0.34], { most: 1.9, middle: true })];
+  },
+  'cover-mosaic': (p) => {
+    const tiles: Box[] = p.photos.length >= 4 ? [[0, 0, 0.5, 0.5], [0.5, 0, 0.5, 0.5], [0, 0.5, 0.5, 0.5], [0.5, 0.5, 0.5, 0.5]] : p.photos.length >= 2 ? [[0, 0, 1, 0.5], [0, 0.5, 1, 0.5]] : [[0, 0, 1, 1]];
+    return [...tiles.map((b, i) => p.photo(i, b)), p.shape([0.22, 0.5 - 0.28 * p.ratio, 0.56, 0.56 * p.ratio], p.paper), ...p.words([0.26, 0.5 - 0.24 * p.ratio, 0.48, 0.48 * p.ratio], { most: 1.6, middle: true })];
+  },
+  'cover-yearbook': (p) => {
+    const n = p.photos.length >= 6 ? 6 : p.photos.length >= 3 ? 3 : 1;
+    const [m, g] = [0.09, 0.02];
+    const w = n === 1 ? 1 - 2 * m : (1 - 2 * m - 2 * g) / 3;
+    const h = n === 6 ? 0.27 : 0.56;
+    return [...Array.from({ length: n }, (_, i) => p.photo(i, [m + (i % 3) * (w + g), 0.09 + Math.floor(i / 3) * (h + g * p.ratio), w, h])), ...p.words([0.09, 0.72, 0.82, 0.18], { most: 1.6 })];
+  },
+  'cover-film': (p) => {
+    const n = p.photos.length >= 3 ? 3 : 1;
+    const [y, h, hole] = [0.16, 0.4, 0.045];
+    const frames = n === 3 ? [0, 1, 2].map((i) => p.photo(i, [i === 0 ? 0 : i * 0.34, y + hole + 0.012, i === 2 ? 0.32 : 0.32, h - 2 * hole - 0.024])) : [p.photo(0, [0, y + hole + 0.012, 1, h - 2 * hole - 0.024])];
+    return [p.shape([0, y, 1, hole], p.accent, { shape: 'film', opacity: 0.7 }), p.shape([0, y + h - hole, 1, hole], p.accent, { shape: 'film', opacity: 0.7 }), ...frames, ...p.words([0.1, 0.66, 0.8, 0.22], { most: 1.6 })];
+  },
+};
+
+/** Turn something about the middle of the card it lies on. */
+function tilted(el: Element, card: Element, deg: number): Element {
+  const [cx, cy] = [card.xMm + card.widthMm / 2, card.yMm + card.heightMm / 2];
+  const [dx, dy] = [el.xMm + el.widthMm / 2 - cx, el.yMm + el.heightMm / 2 - cy];
+  const a = (deg * Math.PI) / 180;
+  return { ...el, rotationDeg: deg, xMm: cx + dx * Math.cos(a) - dy * Math.sin(a) - el.widthMm / 2, yMm: cy + dx * Math.sin(a) + dy * Math.cos(a) - el.heightMm / 2 };
 }
 
 export function layoutCover(doc: BookDocument, templateId: string, photos: CoverPhotos): Element[] {
@@ -80,16 +244,22 @@ export function layoutCover(doc: BookDocument, templateId: string, photos: Cover
     const inset = Math.min(plate.w, plate.h) * 0.06;
     els.push(makeShapeElement(plate, doc.style.background));
     els.push({ ...makeShapeElement({ x: plate.x + inset, y: plate.y + inset, w: plate.w - 2 * inset, h: plate.h - 2 * inset }, 'none'), strokeColor: doc.style.textColor, strokeWidthMm: 0.3 });
-    const t = makeTextElement(doc, 'title', title, { x: plate.x + inset * 2, y: plate.y + plate.h * 0.28, w: plate.w - inset * 4, h: plate.h * 0.3 });
-    t.fontSizePt = Math.round(titleSize * 0.66 * 2) / 2;
-    els.push(t);
-    if (subtitle) els.push(makeTextElement(doc, 'subtitle', subtitle, { x: plate.x + inset * 2, y: plate.y + plate.h * 0.64, w: plate.w - inset * 4, h: plate.h * 0.14 }));
+    const room = { w: plate.w - inset * 4, h: plate.h * (subtitle ? 0.5 : 0.66) };
+    const fit = fitTitle(doc, title, room, titleSize * 1.3);
+    const top = plate.y + (plate.h - fit.heightMm - (subtitle ? plate.h * 0.2 : 0)) / 2;
+    els.push({ ...makeTextElement(doc, 'title', title, { x: plate.x + inset * 2, y: top, w: room.w, h: fit.heightMm }), fontSizePt: fit.pt });
+    if (subtitle) els.push(makeTextElement(doc, 'subtitle', subtitle, { x: plate.x + inset * 2, y: top + fit.heightMm + plate.h * 0.06, w: plate.w - inset * 4, h: plate.h * 0.14 }));
+  } else if (DESIGNED_COVERS[templateId]) {
+    els.push(...DESIGNED_COVERS[templateId](frontPainter(doc, templateId, photos)));
   } else if (templateId === 'cover-type') {
     els.push(makeShapeElement({ x: frontX, y: -wrap, w: W + wrap, h: H + 2 * wrap }, doc.style.accentColor ?? doc.style.textColor));
     const ink = readableOn(doc.style.accentColor ?? doc.style.textColor);
-    const t = makeTextElement(doc, 'title', title, { x: frontX + safe, y: H * 0.34, w: W - 2 * safe, h: H * 0.26 });
-    els.push({ ...t, fontSizePt: Math.round(titleSize * 1.15 * 2) / 2, color: ink, styleLinked: false });
-    if (subtitle) els.push({ ...makeTextElement(doc, 'subtitle', subtitle, { x: frontX + safe, y: H * 0.64, w: W - 2 * safe, h: H * 0.06 }), color: ink, styleLinked: false });
+    const box = { x: frontX + safe, y: H * 0.3, w: W - 2 * safe, h: H * 0.32 };
+    const t = makeTextElement(doc, 'title', title, box);
+    const fit = fitTitle(doc, title, box, titleSize * 2);
+    const top = H * 0.46 - fit.heightMm / 2;
+    els.push({ ...t, yMm: top, heightMm: fit.heightMm, fontSizePt: fit.pt, color: ink, styleLinked: false });
+    if (subtitle) els.push({ ...makeTextElement(doc, 'subtitle', subtitle, { x: frontX + safe, y: top + fit.heightMm + H * 0.03, w: W - 2 * safe, h: H * 0.06 }), color: ink, styleLinked: false });
   } else {
     // cover-band (default): front photo bleeds off top and outer edge, stops at the spine fold.
     const p = photos.front ?? null;
@@ -196,9 +366,13 @@ export function coverPhotos(doc: BookDocument, assets: Map<string, PhotoAsset>):
   const { panelW, spine } = coverDims(doc);
   const imgs = cover.elements.filter((e): e is ImageElement => e.type === 'image' && !!e.assetId);
   const center = (e: ImageElement) => e.xMm + e.widthMm / 2;
-  const front = imgs.find((e) => center(e) >= panelW + spine.mm) ?? imgs.find((e) => e.widthMm > panelW * 1.5);
+  const onFront = imgs.filter((e) => center(e) >= panelW + spine.mm);
+  // A fan of prints has its main photo on top.
+  if (cover.layout?.spread === 'cover-prints' && onFront.length) onFront.unshift(onFront.pop()!);
+  const front = onFront[0] ?? imgs.find((e) => e.widthMm > panelW * 1.5);
   const back = imgs.find((e) => center(e) < panelW && e !== front);
-  return { front: front ? assets.get(front.assetId!) : undefined, back: back ? assets.get(back.assetId!) : undefined };
+  const photo = (e: ImageElement | undefined) => (e ? assets.get(e.assetId!) : undefined);
+  return { front: photo(front), back: photo(back), more: onFront.slice(1).map(photo).filter((a): a is PhotoAsset => !!a) };
 }
 
 export function makeCover(doc: BookDocument, templateId: string, photos: CoverPhotos, keepId?: string): Cover {
@@ -211,7 +385,7 @@ export function chooseCoverPhotos(candidates: PhotoAsset[], score: (a: PhotoAsse
   const ranked = [...candidates].sort((a, b) => score(b) - score(a));
   const f = front ?? ranked.find((a) => aspectOf(a) >= 1.1) ?? ranked[0];
   const back = ranked.find((a) => a !== f);
-  return { front: f ?? null, back: back ?? null };
+  return { front: f ?? null, back: back ?? null, more: ranked.filter((a) => a !== f && a !== back).slice(0, 6) };
 }
 
 /**

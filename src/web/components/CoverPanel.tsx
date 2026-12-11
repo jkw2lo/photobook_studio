@@ -5,6 +5,7 @@ import {
 import { useEffect, useState } from 'react';
 import { thumbUrl } from '../api';
 import { useEditor } from '../store';
+import { FrontCover, usePreviews } from './BookPreview';
 import { ColorInput } from './ColorInput';
 import { Icon } from './Icon';
 import { NumField } from './Inspector';
@@ -32,6 +33,11 @@ export function CoverPanel() {
   const o = s.coverOverrides;
   const setOverride = (patch: Partial<CoverOverrides>, label: string) => run(label, (d) => updateSettings(d, { coverOverrides: { ...d.settings.coverOverrides, ...patch } }));
   const apply = (id: string) => run(cover ? 'Change cover layout' : 'Create cover', (d) => applyCoverTemplate(d, id, assets, allAssets.filter((a) => !a.excluded && !a.missing)));
+  // Every design drawn with this cover's own photos and words.
+  const usable = allAssets.filter((a) => !a.excluded && !a.missing);
+  const designs = usePreviews(JSON.stringify([doc.title, doc.subtitle, doc.style, doc.grade, dims.panelW, dims.panelH, dims.spine.mm, usable.length, cover?.elements.map((e) => (e.type === 'image' ? e.assetId : ''))]), COVER_TEMPLATES.map((t) => t.id),
+    (id) => applyCoverTemplate({ ...doc, cover: doc.cover && { ...doc.cover, locked: false } }, id, assets, usable));
+  const thumbH = Math.min(120, 92 / (dims.panelW / dims.panelH));
   const inch = (mm: number) => (mm / 25.4).toFixed(3).replace(/\.?0+$/, '');
 
   return (
@@ -75,7 +81,7 @@ export function CoverPanel() {
       <div className="cover-templates">
         {COVER_TEMPLATES.map((t) => (
           <button key={t.id} className={`cover-template ${cover?.layout?.spread === t.id ? 'on' : ''}`} disabled={cover?.locked} onClick={() => apply(t.id)} title={t.description}>
-            <CoverDiagram id={t.id} />
+            {designs.get(t.id) && <FrontCover doc={designs.get(t.id)!} height={thumbH} assets={assets} />}
             <span>{t.name}</span>
           </button>
         ))}
@@ -261,22 +267,5 @@ function BackAndSpine() {
         <p className="muted small">The spine is too thin for text: {pr.name} prints spine text from {pr.spineTextMinPages} pages and a 6 mm spine (this book: {pageCountOf(doc)} pages, {coverDims(doc).spine.mm.toFixed(1)} mm).</p>
       )}
     </>
-  );
-}
-
-function CoverDiagram({ id }: { id: string }) {
-  // back | spine | front, 30 × 20 each side
-  return (
-    <svg width="66" height="22" viewBox="0 0 66 22">
-      <rect x="0.5" y="0.5" width="65" height="21" rx="1.5" className="tpl-page" />
-      <line x1="31" y1="0" x2="31" y2="22" className="tpl-fold" />
-      <line x1="35" y1="0" x2="35" y2="22" className="tpl-fold" />
-      {id === 'cover-wrap' && <rect x="0.5" y="0.5" width="65" height="21" className="tpl-img" />}
-      {id === 'cover-wrap' && <rect x="38" y="14" width="25" height="6" className="tpl-paper" />}
-      {id === 'cover-band' && <rect x="35" y="0.5" width="30.5" height="13.5" className="tpl-img" />}
-      {id === 'cover-framed' && <rect x="38.5" y="3" width="24" height="11" className="tpl-img" />}
-      {id !== 'cover-wrap' && <rect x="10" y="5" width="11" height="8" className="tpl-img" />}
-      <rect x="41" y="16" width="18" height="2.4" className="tpl-text" />
-    </svg>
   );
 }

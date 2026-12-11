@@ -7,6 +7,7 @@ export * from './mix';
 export * from './book';
 export * from './geometry';
 export * from './templates';
+export * from './arrangements';
 export * from './curation';
 export * from './layout';
 export * from './generator';

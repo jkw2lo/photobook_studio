@@ -3,8 +3,8 @@ import { pageTrimRect, type PageSide } from './book';
 import { aspectOf } from './curation';
 import { defaultCrop, imagePlacement, innerBox } from './geometry';
 import { newId, type Rng } from './random';
-import type { StylePreset } from './styles';
-import { pageTemplatesFor, resolveTemplate, template, type LayoutTemplate } from './templates';
+import { DEFAULT_ACCENT, type StylePreset } from './styles';
+import { fitInside, pageTemplatesFor, resolveTemplate, template, type LayoutTemplate, type ResolvedSlot } from './templates';
 import { clamp } from './units';
 import { roleSizePt, styleFields } from './typography';
 
@@ -74,6 +74,40 @@ export function coverDpi(slot: { w: number; h: number }, photo: Pick<PhotoAsset,
 export interface SlotSize {
   w: number;
   h: number;
+  /** The frame takes the photo's own shape, so a mismatch costs size rather than picture. */
+  whole?: boolean;
+}
+
+/** A template slot as the photo-to-frame matching sees it. */
+export const slotSize = (r: ResolvedSlot): SlotSize => ({ w: r.rect.w, h: r.rect.h, whole: r.slot.fit === 'photo' });
+
+/** How badly a photo suits a frame. */
+function placeCost(slot: SlotSize, photo: PhotoAsset, minDpi: number): number {
+  let cost = Math.abs(Math.log(slot.w / slot.h / aspectOf(photo))) * (slot.whole ? 0.3 : 1);
+  if (minDpi > 0) {
+    const dpi = coverDpi(slot, photo);
+    if (dpi < minDpi) cost += 0.6 + 1.5 * (1 - dpi / minDpi);
+  }
+  return cost;
+}
+
+/** Too many photos to try every order: start in reading order and swap pairs while that helps. */
+function swapAssignment(slots: SlotSize[], photos: PhotoAsset[], minDpi: number): { cost: number; order: number[] } {
+  const n = photos.length;
+  const table = slots.slice(0, n).map((s) => photos.map((p) => placeCost(s, p, minDpi)));
+  const order = photos.map((_, i) => i);
+  for (let better = true, pass = 0; better && pass < 20; pass++) {
+    better = false;
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        if (table[i][order[j]] + table[j][order[i]] + 0.01 < table[i][order[i]] + table[j][order[j]]) {
+          [order[i], order[j]] = [order[j], order[i]];
+          better = true;
+        }
+      }
+    }
+  }
+  return { cost: order.reduce((c, p, i) => c + table[i][p], 0) / Math.max(1, n), order };
 }
 
 /**
@@ -84,18 +118,14 @@ export interface SlotSize {
 export function bestAssignment(slots: SlotSize[], photos: PhotoAsset[], minDpi = 0): { cost: number; order: number[] } {
   const n = photos.length;
   const idx = photos.map((_, i) => i);
+  if (n > 5) return swapAssignment(slots, photos, minDpi);
   let best = { cost: Infinity, order: idx };
   const permute = (arr: number[], k: number) => {
     if (k === arr.length) {
       let cost = 0;
       let inversions = 0;
       for (let i = 0; i < n; i++) {
-        const photo = photos[arr[i]];
-        cost += Math.abs(Math.log(slots[i].w / slots[i].h / aspectOf(photo)));
-        if (minDpi > 0) {
-          const dpi = coverDpi(slots[i], photo);
-          if (dpi < minDpi) cost += 0.6 + 1.5 * (1 - dpi / minDpi);
-        }
+        cost += placeCost(slots[i], photos[arr[i]], minDpi);
         for (let j = i + 1; j < n; j++) if (arr[i] > arr[j]) inversions++;
       }
       // Tiny tie-breaker keeps chronological reading order when fit is equal.
@@ -133,14 +163,23 @@ export function layoutPage(
 ): Element[] {
   const resolved = resolveTemplate(t, side, doc.settings, doc.style);
   const imageSlots = resolved.filter((r) => r.slot.kind === 'image');
-  const { order } = bestAssignment(imageSlots.map((r) => r.rect), photos.slice(0, imageSlots.length), minDpiFor(doc));
+  const { order } = bestAssignment(imageSlots.map(slotSize), photos.slice(0, imageSlots.length), minDpiFor(doc));
   const elements: Element[] = [];
   let imageIndex = 0;
   for (const r of resolved) {
     if (r.slot.kind === 'image') {
       const asset = photos[order[imageIndex]] ?? null;
       imageIndex++;
-      elements.push(makeImageElement(doc, asset, r.rect, r.rotationDeg, r.slot.box === 'bleed'));
+      // Frames that take the photo's own shape (long panoramas and slivers are reined in a little).
+      const rect = r.slot.fit === 'photo' ? fitInside(r.rect, clamp(asset ? aspectOf(asset) : 1.25, 0.66, 1.9), r.anchor) : r.rect;
+      elements.push(makeImageElement(doc, asset, rect, r.rotationDeg, r.slot.box === 'bleed'));
+    } else if (r.slot.kind === 'panel') {
+      const accent = doc.style.accentColor ?? DEFAULT_ACCENT;
+      const line = r.slot.fill === 'outline';
+      elements.push({
+        ...makeShapeElement(r.rect, line ? 'none' : accent, r.slot.fill === 'soft' ? 0.4 : 1), layoutPart: true,
+        ...(line ? { strokeColor: accent, strokeWidthMm: 0.35 } : {}), ...(r.slot.shape ? { shape: r.slot.shape } : {}),
+      });
     } else {
       const role = r.slot.role ?? 'body';
       const value = role === 'caption' ? text.caption : role === 'title' ? text.title : role === 'heading' ? text.heading : role === 'body' ? text.body : role === 'label' ? text.label : text.subtitle;
@@ -167,14 +206,14 @@ export function chooseTemplate(
 ): LayoutTemplate {
   let candidates = pageTemplatesFor(photos.length).filter((t) => (preset.templateWeights[t.id] ?? 0) > 0);
   // Layouts with a paragraph are only used when asked for: there may be no words for it.
-  if (!candidates.length) candidates = pageTemplatesFor(photos.length).filter((t) => !t.slots.some((s) => s.role === 'body'));
+  if (!candidates.length) candidates = pageTemplatesFor(photos.length).filter((t) => !t.slots.some((s) => s.role === 'body' || s.kind === 'panel'));
   if (!candidates.length) throw new Error(`No template holds ${photos.length} photos`);
   let best = candidates[0];
   let bestScore = -Infinity;
   for (const t of candidates) {
     const weight = preset.templateWeights[t.id] ?? 0.1;
     const slots = resolveTemplate(t, side, doc.settings, doc.style).filter((r) => r.slot.kind === 'image');
-    const { cost } = bestAssignment(slots.map((r) => r.rect), photos, minDpiFor(doc));
+    const { cost } = bestAssignment(slots.map(slotSize), photos, minDpiFor(doc));
     const fit = Math.exp(-2.2 * cost);
     const repeat = avoid.includes(t.id) ? 0.3 : 1;
     const score = weight * fit * repeat * (1 - explore / 2 + explore * rng());
@@ -219,7 +258,7 @@ export function placeSubjectOffSpine(el: ImageElement, asset: PhotoAsset, doc: P
   return { el, ok: false };
 }
 
-const minDpiFor = (doc: Pick<BookDocument, 'settings'>) => doc.settings?.minDpiWarning ?? 200;
+export const minDpiFor = (doc: Pick<BookDocument, 'settings'>) => doc.settings?.minDpiWarning ?? 200;
 
 export function templateOrThrow(id: string): LayoutTemplate {
   const t = template(id);

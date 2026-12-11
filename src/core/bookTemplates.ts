@@ -1,3 +1,4 @@
+import { arrangedPreset, arrangementFor } from './arrangements';
 import { keepBookPhotoEdits } from './photoEdits';
 import type { BookDocument, BookTemplateOptions, Element, GenerationSettings, PhotoAsset } from './model';
 import { evenPageCount, isPrintable, type PageSide } from './book';
@@ -17,7 +18,7 @@ import { applyTheme, bookTheme } from './themes';
 import { recolorLinkedText, restyleText } from './typography';
 
 // Book templates: a complete look for a whole book. Each is a starting point made of parts that can
-// be changed separately afterwards — layout style, theme (colours and type), page decorations, cover
+// be changed separately afterwards — arrangement of photos (see core/arrangements), theme (colours and type), page decorations, cover
 // — plus the text pages it suggests. Text pages are never added unless asked for: a template on its
 // own is the title page and your photos.
 
@@ -43,28 +44,28 @@ export const TEMPLATE_CATEGORIES: TemplateCategory[] = ['Simple', 'Travel', 'Fam
 
 export const BOOK_TEMPLATES: BookTemplate[] = [
   // ---- simple
-  { id: 'just-photos', name: 'Just photos', category: 'Simple', description: 'Clean white pages and nothing in the way.', stylePresetId: 'editorial', themeId: 'white', cover: 'cover-band', decor: [], front: ['dedication'], back: ['colophon'], opener: 'opener' },
-  { id: 'portfolio', name: 'Portfolio', category: 'Simple', description: 'White gallery pages with generous space around every photo.', stylePresetId: 'minimalist', themeId: 'gallery', cover: 'cover-framed', decor: [], front: ['intro', 'contents'], back: ['colophon'], opener: 'opener' },
-  { id: 'fine-line', name: 'Fine line', category: 'Simple', description: 'A hairline frame around every page, bookish type.', stylePresetId: 'minimalist', themeId: 'bookish', cover: 'cover-plate', decor: ['keyline'], front: ['dedication'], back: ['colophon'], opener: 'opener' },
+  { id: 'just-photos', name: 'Just photos', category: 'Simple', description: 'Clean white pages: one photo to the edge, facing a tidy pair.', stylePresetId: 'editorial', themeId: 'white', cover: 'cover-band', decor: [], front: ['dedication'], back: ['colophon'], opener: 'opener' },
+  { id: 'portfolio', name: 'Portfolio', category: 'Simple', description: 'Whole, uncropped photos hung like a gallery wall.', stylePresetId: 'minimalist', themeId: 'gallery', cover: 'cover-gallery', decor: [], front: ['intro', 'contents'], back: ['colophon'], opener: 'opener' },
+  { id: 'fine-line', name: 'Fine line', category: 'Simple', description: 'Squares and portraits centred inside a hairline frame.', stylePresetId: 'minimalist', themeId: 'bookish', cover: 'cover-keyline', decor: ['keyline'], front: ['dedication'], back: ['colophon'], opener: 'opener' },
   // ---- travel
-  { id: 'travel-journal', name: 'Travel journal', category: 'Travel', description: 'Tilted prints taped to warm paper, handwritten type.', stylePresetId: 'scrapbook', themeId: 'linen', cover: 'cover-framed', decor: ['tape'], front: ['contents', 'intro'], back: ['notes', 'the-end'], opener: 'opener-icon' },
-  { id: 'field-notes', name: 'Field notes', category: 'Travel', description: 'Notebook grid, typewriter captions and a faded, vintage feel.', stylePresetId: 'documentary', themeId: 'parchment', cover: 'cover-framed', decor: ['pattern:grid'], front: ['contents', 'itinerary'], back: ['notes', 'colophon'], opener: 'opener' },
-  { id: 'coastline', name: 'Coastline', category: 'Travel', description: 'Sea-glass blue, soft rounded photos, airy capitals.', stylePresetId: 'editorial', themeId: 'coastal', cover: 'cover-wrap', decor: ['rounded'], front: ['intro'], back: ['the-end'], opener: 'opener' },
-  { id: 'instant-prints', name: 'Instant prints', category: 'Travel', description: 'White-bordered instant photos scattered over kraft paper.', stylePresetId: 'scrapbook', themeId: 'kraft', cover: 'cover-framed', decor: ['prints'], front: ['intro'], back: ['the-end'], opener: 'opener-icon' },
+  { id: 'travel-journal', name: 'Travel journal', category: 'Travel', description: 'One big snapshot with smaller ones tucked over its corner, taped to warm paper.', stylePresetId: 'scrapbook', themeId: 'linen', cover: 'cover-snapshot', decor: ['tape'], front: ['contents', 'intro'], back: ['notes', 'the-end'], opener: 'opener-icon' },
+  { id: 'field-notes', name: 'Field notes', category: 'Travel', description: 'A main photo over notebook grid, its details in a column, and room to write.', stylePresetId: 'documentary', themeId: 'parchment', cover: 'cover-headline', decor: ['pattern:grid'], front: ['contents', 'itinerary'], back: ['notes', 'colophon'], opener: 'opener' },
+  { id: 'coastline', name: 'Coastline', category: 'Travel', description: 'Every photo on one horizon line that runs across both pages.', stylePresetId: 'editorial', themeId: 'coastal', cover: 'cover-horizon', decor: ['rounded'], front: ['intro'], back: ['the-end'], opener: 'opener' },
+  { id: 'instant-prints', name: 'Instant prints', category: 'Travel', description: 'Instant photos in fans and fours on kraft paper.', stylePresetId: 'scrapbook', themeId: 'kraft', cover: 'cover-prints', decor: ['prints'], front: ['intro'], back: ['the-end'], opener: 'opener-icon' },
   // ---- family
-  { id: 'family', name: 'Family yearbook', category: 'Family', description: 'Classic type and plenty of photos on every page.', stylePresetId: 'documentary', themeId: 'bookish', cover: 'cover-band', decor: [], front: ['dedication', 'contents'], back: ['year-glance', 'colophon'], opener: 'opener' },
-  { id: 'baby', name: 'First year', category: 'Family', description: 'Soft nursery blue, rounded photos and friendly type.', stylePresetId: 'minimalist', themeId: 'sky', cover: 'cover-framed', decor: ['rounded'], front: ['dedication'], back: ['notes'], opener: 'opener' },
-  { id: 'little-adventures', name: 'Little adventures', category: 'Family', description: 'Sunny polka-dot pages for kids and big days out.', stylePresetId: 'editorial', themeId: 'sunny', cover: 'cover-type', decor: ['rounded', 'pattern:polka'], front: ['dedication'], back: ['the-end'], opener: 'opener' },
+  { id: 'family', name: 'Family yearbook', category: 'Family', description: 'Yearbook grids of nine facing one big photo.', stylePresetId: 'documentary', themeId: 'bookish', cover: 'cover-yearbook', decor: [], front: ['dedication', 'contents'], back: ['year-glance', 'colophon'], opener: 'opener' },
+  { id: 'baby', name: 'First year', category: 'Family', description: 'Big round photos and little bubbles on nursery blue.', stylePresetId: 'minimalist', themeId: 'sky', cover: 'cover-circle', decor: ['circles'], front: ['dedication'], back: ['notes'], opener: 'opener' },
+  { id: 'little-adventures', name: 'Little adventures', category: 'Family', description: 'Pinwheels and colour checkerboards on sunny polka dots.', stylePresetId: 'editorial', themeId: 'sunny', cover: 'cover-type', decor: ['rounded', 'pattern:polka'], front: ['dedication'], back: ['the-end'], opener: 'opener' },
   // ---- occasions
-  { id: 'wedding', name: 'Wedding album', category: 'Occasion', description: 'Ivory pages, romantic script, corner details.', stylePresetId: 'minimalist', themeId: 'ivory', cover: 'cover-plate', decor: ['corners'], front: ['dedication'], back: ['quote', 'the-end'], opener: 'opener' },
-  { id: 'arches', name: 'Arches', category: 'Occasion', description: 'Photos cut to soft arches on terracotta paper.', stylePresetId: 'minimalist', themeId: 'terracotta', cover: 'cover-framed', decor: ['arches'], front: ['dedication'], back: ['the-end'], opener: 'opener' },
-  { id: 'garden', name: 'Garden party', category: 'Occasion', description: 'Sage green, fine frames and Garamond.', stylePresetId: 'editorial', themeId: 'sage', cover: 'cover-plate', decor: ['keyline', 'corners'], front: ['intro'], back: ['colophon'], opener: 'opener' },
-  { id: 'evening', name: 'Black tie', category: 'Occasion', description: 'Deep navy pages, gold corners, dramatic type.', stylePresetId: 'editorial', themeId: 'navy', cover: 'cover-plate', decor: ['corners'], front: ['dedication'], back: ['the-end'], opener: 'opener' },
+  { id: 'wedding', name: 'Wedding album', category: 'Occasion', description: 'A full-page photo facing a small keepsake on ivory.', stylePresetId: 'minimalist', themeId: 'ivory', cover: 'cover-plate', decor: ['corners'], front: ['dedication'], back: ['quote', 'the-end'], opener: 'opener' },
+  { id: 'arches', name: 'Arches', category: 'Occasion', description: 'Photos cut to arches, standing in a row on terracotta.', stylePresetId: 'minimalist', themeId: 'terracotta', cover: 'cover-arch', decor: ['arches'], front: ['dedication'], back: ['the-end'], opener: 'opener' },
+  { id: 'garden', name: 'Garden party', category: 'Occasion', description: 'Oval cameos beside tall edge photos, on sage.', stylePresetId: 'editorial', themeId: 'sage', cover: 'cover-oval', decor: ['ovals'], front: ['intro'], back: ['colophon'], opener: 'opener' },
+  { id: 'evening', name: 'Black tie', category: 'Occasion', description: 'Art deco strips and double gold frames on navy.', stylePresetId: 'editorial', themeId: 'navy', cover: 'cover-deco', decor: [], front: ['dedication'], back: ['the-end'], opener: 'opener' },
   // ---- bold
-  { id: 'year-review', name: 'Year in review', category: 'Bold', description: 'Edge-to-edge mosaics on black with big magazine type.', stylePresetId: 'collage', themeId: 'midnight', cover: 'cover-wrap', decor: [], front: ['contents'], back: ['year-glance'], opener: 'opener' },
-  { id: 'colour-block', name: 'Colour block', category: 'Bold', description: 'Bright panels of colour sliding behind the photos.', stylePresetId: 'editorial', themeId: 'sunny', cover: 'cover-type', decor: ['block'], front: ['intro'], back: ['colophon'], opener: 'opener' },
-  { id: 'film-roll', name: 'Film roll', category: 'Bold', description: 'Sprocket holes, contact-sheet grids and a film tint.', stylePresetId: 'documentary', themeId: 'midnight', cover: 'cover-wrap', decor: ['film'], front: ['contents'], back: ['colophon'], opener: 'opener' },
-  { id: 'monochrome', name: 'Monochrome', category: 'Bold', description: 'Every photo in black and white, Bodoni headlines.', stylePresetId: 'editorial', themeId: 'mono', cover: 'cover-wrap', decor: [], front: ['dedication'], back: ['colophon'], opener: 'opener' },
+  { id: 'year-review', name: 'Year in review', category: 'Bold', description: 'Tiles from edge to edge on black, with big magazine type.', stylePresetId: 'collage', themeId: 'midnight', cover: 'cover-mosaic', decor: [], front: ['contents'], back: ['year-glance'], opener: 'opener' },
+  { id: 'colour-block', name: 'Colour block', category: 'Bold', description: 'Photos set into bold blocks of colour.', stylePresetId: 'editorial', themeId: 'cobalt', cover: 'cover-block', decor: [], front: ['intro'], back: ['colophon'], opener: 'opener' },
+  { id: 'film-roll', name: 'Film roll', category: 'Bold', description: 'Strips of film frames facing one enlargement.', stylePresetId: 'documentary', themeId: 'midnight', cover: 'cover-film', decor: [], front: ['contents'], back: ['colophon'], opener: 'opener' },
+  { id: 'monochrome', name: 'Monochrome', category: 'Bold', description: 'Black-and-white photos off the edge, half the page left bare.', stylePresetId: 'editorial', themeId: 'mono', cover: 'cover-split', decor: [], front: ['dedication'], back: ['colophon'], opener: 'opener' },
 ];
 
 /** A template of your own: a mix of features you pick (its choices are in `templateOptions`). */
@@ -171,8 +172,9 @@ export function fitPageCount(doc: BookDocument, assets: PhotoAsset[], wanted: nu
 }
 
 /** A comfortable page count for this many photos in this style. */
-export function suggestPageCount(doc: BookDocument, assets: PhotoAsset[], o: Pick<BookTemplateOptions, 'stylePresetId' | 'mix' | 'captions'>): number {
-  const preset = o.stylePresetId === MIX_STYLE && o.mix ? bookPreset(styleFromMix(o.mix), o.captions) : stylePreset(o.stylePresetId);
+export function suggestPageCount(doc: BookDocument, assets: PhotoAsset[], o: Pick<BookTemplateOptions, 'stylePresetId' | 'mix' | 'captions'>, templateId = doc.template): number {
+  const a = o.captions === 'long' ? undefined : arrangementFor(templateId, o.stylePresetId);
+  const preset = o.stylePresetId === MIX_STYLE && o.mix ? bookPreset(styleFromMix(o.mix), o.captions) : a ? arrangedPreset(stylePreset(o.stylePresetId), a) : stylePreset(o.stylePresetId);
   const ideal = evenPageCount(usablePhotos(assets).length / preset.density);
   return Math.min(Math.max(minPages(doc), Math.min(60, ideal)), binding(doc.settings).maxPages ?? 800);
 }
@@ -282,7 +284,7 @@ export function applyBookTemplate(
   if (t.id !== OWN_TEMPLATE.id) delete o.name;
   const mix = o.stylePresetId === MIX_STYLE ? (o.mix ??= mixFromStyle('editorial')) : undefined;
   styled = applyTheme(mix ? recolorLinkedText(restyleText(styled, styleFromMix(mix))) : applyStylePreset(styled, o.stylePresetId), o.themeId, o.tint);
-  styled = { ...styled, style: { ...styled.style, captionMode: o.captions === 'none' ? 'none' : 'date' }, template: t.id, templateOptions: o };
+  styled = { ...styled, style: { ...styled.style, ...arrangementFor(t.id, o.stylePresetId)?.style, captionMode: o.captions === 'none' ? 'none' : 'date' }, template: t.id, templateOptions: o };
 
   // 2. The pages.
   const textPages = o.frontPages.length + o.backPages.length;

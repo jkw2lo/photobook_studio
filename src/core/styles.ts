@@ -5,6 +5,9 @@ import { typePack } from './typography';
 // Style presets are pure data: they set book-wide design values and *bias* the generator
 // (template weights, density). They never restrict manual editing.
 
+/** The accent colour of a book that hasn't chosen one. */
+export const DEFAULT_ACCENT = '#c0574f';
+
 export interface StylePreset {
   id: string;
   name: string;

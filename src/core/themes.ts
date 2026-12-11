@@ -1,7 +1,7 @@
 import type { BookDocument, BookStyle, Element } from './model';
 import { updateStyle } from './commands';
 import { gradeFromPreset } from './grade';
-import { DEFAULT_ACCENT } from './pageAddons';
+import { DEFAULT_ACCENT } from './styles';
 import { applyTypePack, mixColor } from './typography';
 
 // Themes: a book's colours, type and photo tint, independent of how its pages are arranged. A theme
@@ -32,6 +32,7 @@ export const BOOK_THEMES: BookTheme[] = [
   { id: 'sage', name: 'Sage', background: '#e9eee4', textColor: '#2f3d32', accent: '#6f8f72', typePack: 'classic' },
   { id: 'sky', name: 'Nursery blue', background: '#f3f6f9', textColor: '#34495e', accent: '#7fa7c9', typePack: 'retro' },
   { id: 'coastal', name: 'Coastal', background: '#e6f0f4', textColor: '#1f3b4d', accent: '#3d87a8', typePack: 'gallery' },
+  { id: 'cobalt', name: 'Cobalt', background: '#fbfaf5', textColor: '#14213d', accent: '#2f5bea', typePack: 'magazine' },
   { id: 'mono', name: 'Black & white', background: '#ffffff', textColor: '#111111', accent: '#111111', typePack: 'editorial', grade: 'bw' },
   { id: 'midnight', name: 'Midnight', background: '#151515', textColor: '#f2f2f2', accent: '#e9c46a', typePack: 'magazine', grade: 'film' },
   { id: 'navy', name: 'Navy & gold', background: '#16233d', textColor: '#f4ecd8', accent: '#d4a94e', typePack: 'editorial' },

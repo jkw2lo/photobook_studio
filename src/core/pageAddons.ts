@@ -40,7 +40,8 @@ const F = (x: number, y: number, w: number, h: number): Item => ({ kind: 'frame'
 /** Placeholder paragraph (preflight points it out while it is still there). */
 export const LOREM = 'Write a few lines here — where you were, who came along, what you will want to remember in twenty years.';
 
-export const DEFAULT_ACCENT = '#c0574f';
+import { DEFAULT_ACCENT } from './styles';
+
 
 export const PAGE_ADDONS: PageAddon[] = [
   // ---- front matter

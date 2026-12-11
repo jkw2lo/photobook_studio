@@ -13,7 +13,7 @@ import { TemplateDiagram } from './TemplatePicker';
 const DIAGRAMS: Record<Exclude<MixPageId, 'mosaic'>, string> = { full: 'full-bleed', pano: 'panorama', single: 'single-small', pair: 'duo-columns', trio: 'trio-hero-left', grid: 'quad-grid', tilted: 'scrap-duo' };
 const AMOUNTS: { id: MixAmount; name: string }[] = [{ id: 0, name: 'Off' }, { id: 1, name: 'Some' }, { id: 2, name: 'Lots' }];
 const FINISHES = [
-  { id: '', name: 'Plain' }, { id: 'rounded', name: 'Rounded' }, { id: 'arches', name: 'Arches' }, { id: 'tape', name: 'Tape' }, { id: 'prints', name: 'Instant prints' }, { id: 'corners', name: 'Corners' },
+  { id: '', name: 'Plain' }, { id: 'rounded', name: 'Rounded' }, { id: 'circles', name: 'Circles' }, { id: 'ovals', name: 'Ovals' }, { id: 'arches', name: 'Arches' }, { id: 'tape', name: 'Tape' }, { id: 'prints', name: 'Instant prints' }, { id: 'corners', name: 'Corners' },
 ];
 const EXTRAS = [
   { id: 'keyline', name: 'Thin frame' }, { id: 'block', name: 'Colour panels' }, { id: 'film', name: 'Sprocket holes' }, { id: 'bw', name: 'Some pages black & white' },

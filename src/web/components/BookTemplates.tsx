@@ -232,7 +232,7 @@ export const CAPTION_CHOICES: { id: CaptionChoice; name: string; description: st
   { id: 'long', name: 'Long', description: 'Some pages with a paragraph for you to write.' },
 ];
 
-const DECOR_NAMES: Record<string, string> = { tape: 'tape', prints: 'instant prints', arches: 'arches', rounded: 'rounded photos', keyline: 'page frame', corners: 'corners', block: 'colour panels', film: 'sprocket holes', bw: 'black-and-white pages' };
+const DECOR_NAMES: Record<string, string> = { tape: 'tape', prints: 'instant prints', arches: 'arches', rounded: 'rounded photos', circles: 'round photos', ovals: 'oval photos', keyline: 'page frame', corners: 'corners', block: 'colour panels', film: 'sprocket holes', bw: 'black-and-white pages' };
 export const decorLabel = (kinds: string[]) => kinds.map((k) => DECOR_NAMES[k] ?? 'pattern').join(', ');
 
 export function ThemeDot({ theme, on, onClick }: { theme: BookTheme; on: boolean; onClick: () => void }) {

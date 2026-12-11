@@ -304,14 +304,17 @@ input[type='checkbox'] { accent-color: var(--accent); width: 15px; height: 15px;
 .template:hover { border-color: var(--line); opacity: 1; }
 .template.on { border-color: var(--accent); opacity: 1; }
 .tpl-page { fill: #ecebe7; stroke: none; }
+.tpl-panel { fill: var(--accent); opacity: 0.35; }
+.tpl-line { fill: none; stroke: var(--accent); stroke-width: 0.6; opacity: 0.7; }
 .tpl-img { fill: #8f8a80; }
 .tpl-text { fill: #b7b2a8; }
 .tpl-fold { stroke: #b7b2a8; stroke-width: 0.8; stroke-dasharray: 1.5 1.5; }
 .tpl-paper { fill: #ecebe7; }
 .spec-card { background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 5px; font-size: 12px; }
 .spec-card .muted.small:first-child { display: inline-block; min-width: 74px; }
-.cover-templates { display: flex; flex-direction: column; gap: 6px; }
-.cover-template { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 7px; border: 1.5px solid var(--line); background: var(--panel-2); cursor: pointer; text-align: left; }
+.cover-templates { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.cover-template { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 6px; min-width: 0; padding: 8px 4px 6px; border-radius: 7px; border: 1.5px solid var(--line); background: var(--panel-2); cursor: pointer; text-align: center; font-size: 11px; }
+.cover-template .front-cover { pointer-events: none; }
 .cover-template:hover:not(:disabled) { border-color: var(--muted); }
 .cover-template.on { border-color: var(--accent); }
 .cover-template:disabled { opacity: 0.5; cursor: default; }
@@ -546,6 +549,7 @@ input[type='checkbox'] { accent-color: var(--accent); width: 15px; height: 15px;
 /* Book templates and page add-ons */
 .current-template { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); }
 .current-template-preview { overflow: hidden; }
+.template-strips { display: flex; flex-direction: column; }
 .template-strip { display: flex; align-items: stretch; }
 .template-strip .spread { box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4); }
 .front-cover { position: relative; overflow: hidden; flex: none; border-radius: 1px; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4); }

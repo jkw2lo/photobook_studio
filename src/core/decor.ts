@@ -2,7 +2,7 @@ import type { BookDocument, Element, ImageElement, ShapeElement, Spread } from '
 import { isPrintable, pageBleedRect, pageTrimRect, type PageSide } from './book';
 import { gradeFromPreset } from './grade';
 import { makeShapeElement, pageOfElement } from './layout';
-import { DEFAULT_ACCENT } from './pageAddons';
+import { DEFAULT_ACCENT } from './styles';
 import { newId } from './random';
 import { mixColor } from './typography';
 
@@ -11,10 +11,10 @@ import { mixColor } from './typography';
 // pages only (never on text pages, locked spreads or photos that run off the page), and everything
 // they add or change is marked `decor`, so it can be taken off again cleanly.
 //
-// Kinds: tape · prints · arches · rounded · keyline · corners · block · film · bw · pattern:<id>
+// Kinds: tape · prints · arches · rounded · circles · ovals · keyline · corners · block · film · bw · pattern:<id>
 
 /** What can be done to the photos themselves (one at a time). */
-export const PHOTO_FINISHES = ['tape', 'prints', 'arches', 'rounded', 'corners'];
+export const PHOTO_FINISHES = ['tape', 'prints', 'arches', 'rounded', 'circles', 'ovals', 'corners'];
 /** What can be added to the pages (any of them together), besides a pattern. */
 export const PAGE_EXTRAS = ['keyline', 'block', 'film', 'bw'];
 export const DECOR_KINDS = [...PHOTO_FINISHES, ...PAGE_EXTRAS];
@@ -69,6 +69,7 @@ function decorateSpread(doc: BookDocument, spread: Spread, index: number, kinds:
     const t = pageTrimRect(pageOfElement(e, doc), s);
     return e.xMm >= t.x && e.yMm >= t.y && e.xMm + e.widthMm <= t.x + t.w && e.yMm + e.heightMm <= t.y + t.h;
   };
+  const cut = ['arches', 'rounded', 'circles', 'ovals'].find((k) => kinds.includes(k));
   const behind: ShapeElement[] = [];
   const around = new Map<string, { before?: ShapeElement; el: ImageElement; after?: ShapeElement }>();
   const decorated: ('pattern' | 'grade')[] = [];
@@ -110,9 +111,11 @@ function decorateSpread(doc: BookDocument, spread: Spread, index: number, kinds:
           el: { ...el, decor: true, groupId },
           after: shape({ x: p.x - w / 2, y: p.y - h / 2, w, h }, mixColor(accent, bg, 0.45), { rotationDeg: el.rotationDeg + (around.size % 2 ? 3 : -3), opacity: 0.82, groupId }),
         });
-      } else if ((kinds.includes('arches') || kinds.includes('rounded')) && photos.length <= (kinds.includes('arches') ? 2 : 6)) {
-        const arch = kinds.includes('arches') && el.heightMm >= el.widthMm * 0.55;
-        around.set(el.id, { el: { ...el, decor: true, borderMm: 0, mask: { kind: 'shape', shape: arch ? 'arch' : 'rounded' } } });
+      } else if (cut && photos.length <= (cut === 'arches' ? 3 : 6)) {
+        const ratio = el.widthMm / el.heightMm;
+        // Arches and cameos suit upright photos, and circles square ones; the rest keep their corners, softened for circles.
+        const shape = cut === 'arches' ? (ratio <= 1 / 0.55 ? 'arch' : 'rounded') : cut === 'ovals' ? (ratio > 0.55 && ratio < 0.95 ? 'circle' : null) : cut === 'circles' && ratio > 0.9 && ratio < 1.1 ? 'circle' : 'rounded';
+        if (shape) around.set(el.id, { el: { ...el, decor: true, borderMm: 0, mask: { kind: 'shape', shape } } });
       } else if (kinds.includes('corners') && photos.length <= 2 && !el.rotationDeg) {
         const m = 3;
         around.set(el.id, { el, after: shape({ x: el.xMm - m, y: el.yMm - m, w: el.widthMm + 2 * m, h: el.heightMm + 2 * m }, accent, { shape: 'corners-fine' }) });

@@ -281,7 +281,7 @@ function BookSetup() {
   const least = b.minPages ?? 4;
   const most = b.maxPages ?? 800;
   const setPages = (n: number) => setChoice((c) => ({ ...c, pages: Math.max(least, Math.min(most, evenPageCount(n))) }));
-  const suggested = useMemo(() => suggestPageCount(doc, assets, o), [doc, assets, o]);
+  const suggested = useMemo(() => suggestPageCount(doc, assets, o, t.id), [doc, assets, o, t.id]);
   const words = WORD_CHOICES.find((w) => {
     const x = wordOptions(w.id, t);
     return x.captions === o.captions && x.chapterPages === o.chapterPages && x.frontPages.join() === o.frontPages.join() && x.backPages.join() === o.backPages.join();
@@ -349,7 +349,7 @@ function BookSetup() {
               <div key={x.id} className="choice-group">
                 {x.category !== templates[i - 1]?.category && <div className="section-title">{x.category}</div>}
                 <Choice name={x.name} description={x.description} on={choice.templateId === x.id} onClick={() => pickTemplate(x.id)} badge={x.id === doc.template ? 'In use' : undefined}>
-                  {templateDocs.get(x.id) && <TemplateStrip doc={templateDocs.get(x.id)!} assets={assetMap} width={CARD} />}
+                  {templateDocs.get(x.id) && <TemplateStrip doc={templateDocs.get(x.id)!} assets={assetMap} width={CARD} more nth={i} />}
                 </Choice>
               </div>
             ))}

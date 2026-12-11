@@ -1,4 +1,5 @@
 import type { BookDocument, CaptionChoice, Chapter, Element, GenerationSettings, PhotoAsset, Spread } from './model';
+import { arrangedPreset, arrangementFor, planUnits, usualPhotoCount, type PagePlan, type PageUnit } from './arrangements';
 import { pageContentRect, pageNumberOf, spreadsForPageCount, type PageSide } from './book';
 import { layoutCollage } from './collage';
 import {
@@ -56,7 +57,9 @@ type Unit =
 export function generateDraft(doc: BookDocument, assets: PhotoAsset[], settings: GenerationSettings): DraftResult {
   const captions: CaptionChoice = settings.includeCaptions ? settings.captionText ?? 'date' : 'none';
   const own = settings.stylePresetId === doc.style.presetId && doc.style.mix;
-  const preset = own ? bookPreset(doc.style, captions) : settings.includeCaptions && settings.captionText ? favourCaptions(stylePreset(settings.stylePresetId), captions) : stylePreset(settings.stylePresetId);
+  // Pages with a paragraph, and build-your-own mixes, are planned page by page instead.
+  const arrangement = own || captions === 'long' ? undefined : arrangementFor(doc.template, settings.stylePresetId);
+  const preset = own ? bookPreset(doc.style, captions) : arrangement ? arrangedPreset(stylePreset(settings.stylePresetId), arrangement) : settings.includeCaptions && settings.captionText ? favourCaptions(stylePreset(settings.stylePresetId), captions) : stylePreset(settings.stylePresetId);
   const bookSettings = doc.settings;
   const style = doc.style.presetId === preset.id ? doc.style : styleFromPreset(preset.id);
   const base = { ...doc, style };
@@ -130,7 +133,8 @@ export function generateDraft(doc: BookDocument, assets: PhotoAsset[], settings:
   const heroIds = new Set(heroes.map((h) => h.id));
 
   const pageSlots = pageSlotsTotal - heroCount * 2;
-  const desired = clamp(Math.round(pageSlots * preset.density), pageSlots, pageSlots * preset.maxPerPage);
+  const usual = arrangement && usualPhotoCount(arrangement, pairs.length - heroCount, pageSlots - (pairs.length - heroCount) * 2);
+  const desired = usual ? clamp(usual.usual, Math.min(pageSlots, usual.most), usual.most) : clamp(Math.round(pageSlots * preset.density), pageSlots, pageSlots * preset.maxPerPage);
   let candidates = reps.filter((a) => !heroIds.has(a.id));
 
   // Title photo only when there are photos to spare.
@@ -155,19 +159,20 @@ export function generateDraft(doc: BookDocument, assets: PhotoAsset[], settings:
   const selected = selectWithCoverage(candidates, budget, scores);
 
   // ---- 5. sequence
+  const titleLayout = arrangement?.title ?? 'title-photo';
   let titlePhoto: PhotoAsset | undefined;
   if (titleWanted) {
     // The title photo is the largest frame on page 1: it must hold up at print resolution.
-    const titleSlot = layoutPage(base, templateOrThrow('title-photo'), 'right', [], {}).find((e) => e.type === 'image')!;
+    const titleSlot = layoutPage(base, templateOrThrow(titleLayout), 'right', [], {}).find((e) => e.type === 'image')!;
     const sharpEnough = selected.filter((a) => coverDpi({ w: titleSlot.widthMm, h: titleSlot.heightMm }, a) >= bookSettings.minDpiWarning);
     const landscapes = sharpEnough.filter((a) => aspectOf(a) >= 1.1);
     titlePhoto = [...(landscapes.length ? landscapes : sharpEnough)].sort((a, b) => score(b) - score(a))[0];
   }
-  const flow = chronological(selected.filter((a) => a !== titlePhoto));
+  let flow = chronological(selected.filter((a) => a !== titlePhoto));
   placeHeroes(pairs, heroes, chronological([...flow, ...heroes]));
 
   // Chapters: one per day for multi-day collections (by month for long spans).
-  const allPlaced = [...flow, ...heroes, ...(titlePhoto ? [titlePhoto] : [])];
+  let allPlaced = [...flow, ...heroes, ...(titlePhoto ? [titlePhoto] : [])];
   const { chapters, chapterOf } = buildChapters(allPlaced, doc.chapters);
 
   // ---- 6. pages
@@ -198,17 +203,47 @@ export function generateDraft(doc: BookDocument, assets: PhotoAsset[], settings:
     kinds.push(...plan.map((p) => p.kind));
     return plan.map((p) => p.count);
   };
+  // With an arrangement, facing pages are planned together.
+  const plans = new Map<number, PagePlan>();
+  const placed: PhotoAsset[] = [];
+  const deal = (photos: PhotoAsset[], first: number, pages: number): number[] => {
+    if (arrangement && photos.length) {
+      const group: PageUnit[] = [];
+      for (let i = first; i < first + pages; i++) {
+        const whole = i + 1 < first + pages && pageSides[i + 1].unit === pageSides[i].unit;
+        group.push(whole ? ['left', 'right'] : [pageSides[i].side]);
+        if (whole) i++;
+      }
+      const plan = planUnits(base, arrangement, group, photos, score, rng, explore);
+      if (plan) {
+        const used = new Set(plan.flatMap((p) => p.photos));
+        placed.push(...photos.filter((p) => used.has(p)));
+        plan.forEach((p, i) => plans.set(first + i, p));
+        kinds.push(...plan.map(() => undefined));
+        return plan.map((p) => p.photos.length);
+      }
+    }
+    placed.push(...photos);
+    return share(photos.length, pages);
+  };
   let openerPages = 0;
   if (runs && pageSides.length >= runs.length * 2) {
     const shares = shareOut(pageSides.length - runs.length, runs);
     counts = [];
+    let from = 0;
     runs.forEach((n, j) => {
       openerSlots.add(counts.length);
       kinds.push(undefined);
-      counts.push(0, ...share(n, shares[j]));
+      counts.push(0, ...deal(flow.slice(from, from + n), counts.length + 1, shares[j]));
+      from += n;
     });
     openerPages = runs.length;
-  } else counts = share(flow.length, pageSides.length);
+  } else counts = deal(flow, 0, pageSides.length);
+  if (placed.length < flow.length) {
+    const kept = new Set(placed);
+    allPlaced = allPlaced.filter((a) => kept.has(a) || heroIds.has(a.id) || a === titlePhoto);
+  }
+  flow = placed;
   const dividerPages = counts.filter((c) => c === 0).length;
   const fillerPages = dividerPages - openerPages;
   const blankFillers = settings.fillers === 'blank';
@@ -234,7 +269,7 @@ export function generateDraft(doc: BookDocument, assets: PhotoAsset[], settings:
     const elements: Element[] = [];
     const layout: Spread['layout'] = {};
     if (u.kind === 'title') {
-      const t = templateOrThrow(titlePhoto ? 'title-photo' : 'title-text');
+      const t = templateOrThrow(titlePhoto ? titleLayout : 'title-text');
       if (titlePhoto) used.push(titlePhoto);
       elements.push(...layoutPage(base, t, 'right', used, { title: doc.title, subtitle: doc.subtitle || dateRangeOf(allPlaced) }));
       layout.right = t.id;
@@ -255,8 +290,9 @@ export function generateDraft(doc: BookDocument, assets: PhotoAsset[], settings:
         }
         const opener = openerSlots.has(slot);
         const kind = kinds[slot];
+        const plan = plans.get(slot);
         const c = counts[slot++];
-        const photos = flow.slice(cursor, cursor + c);
+        const photos = plan?.photos ?? flow.slice(cursor, cursor + c);
         cursor += c;
         if (c === 0 && !opener && blankFillers) continue;
         if (c === 0) {
@@ -272,7 +308,7 @@ export function generateDraft(doc: BookDocument, assets: PhotoAsset[], settings:
         // Words you wrote with a photo stay with it: its page keeps room for them.
         const written = captions === 'long' ? photos.map((a) => words.get(a.id)?.body).find(Boolean) : undefined;
         const story = photos.length <= 2 && (written !== undefined || (preset.layoutMode === 'mosaic' && captions === 'long'));
-        if (!story && (preset.layoutMode === 'mosaic' || kind?.mosaic || photos.length > 6) && photos.length >= 2) {
+        if (!plan && !story && (preset.layoutMode === 'mosaic' || kind?.mosaic || photos.length > 6) && photos.length >= 2) {
           elements.push(...layoutCollage(base, pageContentRect(side, bookSettings, style), photos, { style: 'mosaic', gapMm: style.gapMm, seed: settings.seed }).elements);
           used.push(...photos);
           layout[side] = MOSAIC_LAYOUT;
@@ -280,7 +316,7 @@ export function generateDraft(doc: BookDocument, assets: PhotoAsset[], settings:
           continue;
         }
         const choices = story ? { ...preset, templateWeights: STORY_TEMPLATES } : kind ? { ...preset, templateWeights: kind.templates } : preset;
-        const t = chooseTemplate(choices, photos, [prevTemplate, layout.left ?? ''], rng, base, side, explore ? 1.4 : 0.5);
+        const t = plan ? templateOrThrow(plan.template) : chooseTemplate(choices, photos, [prevTemplate, layout.left ?? ''], rng, base, side, explore ? 1.4 : 0.5);
         elements.push(...layoutPage(base, t, side, photos, { caption: caption(photos), ...(captions === 'long' ? { body: written ?? STORY_PLACEHOLDER, label: dateRangeOf(photos) || undefined } : {}) }));
         used.push(...photos);
         layout[side] = t.id;

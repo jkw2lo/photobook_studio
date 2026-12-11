@@ -1,5 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { COVER_INDEX, coverDims, geometryFor, spreadPagesLabel, type BookDocument, type PhotoAsset } from '../../core';
+import { COVER_INDEX, coverDims, geometryFor, signatureSpread, spreadPagesLabel, type BookDocument, type PhotoAsset } from '../../core';
 import { SpreadView } from './SpreadView';
 
 // Previews of a book that is not (yet) the one being edited: the same renderer as the editor, so
@@ -17,7 +17,7 @@ export const Surface = memo(function Surface({ doc, index, width, assets, size =
 });
 
 /** Only the front cover, `height` px tall. */
-function FrontCover({ doc, height, assets }: { doc: BookDocument; height: number; assets: Assets }) {
+export function FrontCover({ doc, height, assets }: { doc: BookDocument; height: number; assets: Assets }) {
   const d = coverDims(doc);
   const g = geometryFor(doc.settings, doc.spreads.length, COVER_INDEX);
   const scale = height / d.panelH;
@@ -31,8 +31,10 @@ function FrontCover({ doc, height, assets }: { doc: BookDocument; height: number
   );
 }
 
-/** An inside spread that shows a design off: decorated if it can be, with a few photos. */
-function showcase(doc: BookDocument): number {
+/** An inside spread that shows a design off: its signature one, or a decorated one with a few photos. */
+function showcase(doc: BookDocument, nth: number): number {
+  const own = signatureSpread(doc, nth);
+  if (own !== undefined) return own;
   let best = Math.min(1, doc.spreads.length - 1);
   let bestScore = -1;
   for (let i = 1; i < Math.min(8, doc.spreads.length - 1); i++) {
@@ -44,10 +46,28 @@ function showcase(doc: BookDocument): number {
   return best;
 }
 
-/** The front cover and a spread side by side, filling `width` px. */
-export function TemplateStrip({ doc, assets, width }: { doc: BookDocument; assets: PhotoAsset[] | Assets; width: number }) {
+/** Two more spreads, laid out differently from `first` and from each other where the book allows. */
+function others(doc: BookDocument, first: number): number[] {
+  const key = (i: number) => {
+    const l = doc.spreads[i].layout;
+    return l?.spread ?? [l?.left, l?.right].sort().join();
+  };
+  const inside = doc.spreads.map((_, i) => i).slice(1, -1).filter((i) => i !== first && doc.spreads[i].elements.some((e) => e.type === 'image'));
+  const seen = new Set([key(first)]);
+  const fresh = inside.filter((i) => !seen.has(key(i)) && seen.add(key(i)));
+  // A panorama says little about the design, so it comes last.
+  const plain = (i: number) => (doc.spreads[i].layout?.spread ? 1 : 0);
+  return [...fresh, ...inside.filter((i) => !fresh.includes(i))].sort((a, b) => plain(a) - plain(b)).slice(0, 2);
+}
+
+/**
+ * The front cover and a spread side by side, filling `width` px; with `more`, two other spreads
+ * below. `nth` picks which of its best spreads, so a wall of previews isn't all the same photos.
+ */
+export function TemplateStrip({ doc, assets, width, more, nth = 0 }: { doc: BookDocument; assets: PhotoAsset[] | Assets; width: number; more?: boolean; nth?: number }) {
   const map = useMemo(() => (assets instanceof Map ? assets : new Map(assets.map((a) => [a.id, a]))), [assets]);
-  const index = useMemo(() => showcase(doc), [doc]);
+  const index = useMemo(() => showcase(doc, nth), [doc, nth]);
+  const below = useMemo(() => (more ? others(doc, index) : []), [doc, index, more]);
   const d = coverDims(doc);
   const g = geometryFor(doc.settings, doc.spreads.length, index);
   const gap = 8;
@@ -56,9 +76,16 @@ export function TemplateStrip({ doc, assets, width }: { doc: BookDocument; asset
   const spreadRatio = (g.width + 2 * g.bleed) / (g.height + 2 * g.bleed);
   const height = (width - (doc.cover ? gap : 0)) / (coverRatio + spreadRatio);
   return (
-    <div className="template-strip" style={{ height, gap }} aria-hidden>
-      <FrontCover doc={doc} height={height} assets={map} />
-      <Surface doc={doc} index={index} width={height * spreadRatio} assets={map} />
+    <div className="template-strips" style={{ gap }} aria-hidden>
+      <div className="template-strip" style={{ height, gap }}>
+        <FrontCover doc={doc} height={height} assets={map} />
+        <Surface doc={doc} index={index} width={height * spreadRatio} assets={map} />
+      </div>
+      {below.length > 1 && (
+        <div className="template-strip" style={{ gap }}>
+          {below.map((i) => <Surface key={i} doc={doc} index={i} width={(width - gap) / 2} assets={map} />)}
+        </div>
+      )}
     </div>
   );
 }

@@ -101,7 +101,7 @@ function fillPage(doc: BookDocument, index: number, side: PageSide, assets: Phot
   const half = Math.ceil(photos.length / 2);
   const [first, second] = [photos.slice(0, Math.min(6, half)), photos.slice(half, half + 6)];
   if (first.length + second.length < photos.length) return null;
-  const gone = new Set(facing.filter((e) => !e.locked && (isPhoto(e) || (e.type === 'text' && e.role === 'caption'))).map((e) => e.id));
+  const gone = new Set(facing.filter((e) => !e.locked && (isPhoto(e) || e.layoutPart || (e.type === 'text' && e.role === 'caption'))).map((e) => e.id));
   const l = build(first, 'left', []);
   const r = build(second, 'right', [l.layout]);
   return put([...plain.elements.filter((e) => !gone.has(e.id)), ...l.elements, ...r.elements], { left: l.layout, right: r.layout });

@@ -14,6 +14,7 @@ import { pageScale, recolorLinkedText, restyleText, roleSizePt, roleStyle, setRo
 import { MM_PER_PT } from './units';
 import { layoutCollage } from './collage';
 import { MOSAIC_LAYOUT, STORY_PLACEHOLDER, writtenWords } from './generator';
+import { arrangedPreset, arrangementFor, type SpreadDesign } from './arrangements';
 import { STORY_TEMPLATES, bookPreset } from './mix';
 import { redecorateSpread } from './decor';
 import { keepPhotoEdits, mirrorCrop } from './photoEdits';
@@ -370,7 +371,8 @@ export function shuffleSpreadLayout(doc: BookDocument, spreadIndex: number, asse
   if (spread.locked) throw new CommandError('Spread is locked — unlock it to change its layout');
   const g = doc.generation?.settings;
   const long = !!g?.includeCaptions && g.captionText === 'long';
-  const preset = bookPreset(doc.style, g?.includeCaptions ? g.captionText ?? 'date' : 'none');
+  const arrangement = doc.style.mix || long ? undefined : arrangementFor(doc.template, doc.style.presetId);
+  const preset = arrangement ? arrangedPreset(bookPreset(doc.style), arrangement) : bookPreset(doc.style, g?.includeCaptions ? g.captionText ?? 'date' : 'none');
   const words = writtenWords(doc, [...assets.values()]);
   const rng = mulberry32(seed);
   const n = doc.spreads.length;
@@ -393,7 +395,11 @@ export function shuffleSpreadLayout(doc: BookDocument, spreadIndex: number, asse
       if (l <= preset.maxPerPage && r <= preset.maxPerPage && (photos.length < 2 || (l > 0 && r > 0))) options.push({ left: l, right: r });
     }
   }
-  const pick = options.length ? options[Math.floor(rng() * options.length)] : { left: sides[0] === 'left' ? photos.length : 0, right: sides[0] === 'right' ? photos.length : 0 };
+  // Half the time, one of the book's own spreads (either way round), if any holds this many photos.
+  const designed = sides.length === 2 && arrangement ? arrangement.spreads.flatMap(([l, r]): SpreadDesign[] => [[l, r], [r, l]])
+    .filter(([l, r]) => templateOrThrow(l).imageCount + templateOrThrow(r).imageCount === photos.length && (l !== current.left || r !== current.right)) : [];
+  const design = designed.length && rng() < 0.5 ? designed[Math.floor(rng() * designed.length)] : undefined;
+  const pick = design ? { left: templateOrThrow(design[0]).imageCount, right: templateOrThrow(design[1]).imageCount, panorama: false } : options.length ? options[Math.floor(rng() * options.length)] : { left: sides[0] === 'left' ? photos.length : 0, right: sides[0] === 'right' ? photos.length : 0 };
   if (pick.panorama && current.spread !== 'panorama') {
     const t = templateOrThrow('panorama');
     elements.push(...layoutPage(doc, t, 'spread', photos, {}).map((el) => (el.type === 'image' ? keepSubjectOutOfGutter(el, photos[0], doc) : el)));
@@ -415,8 +421,15 @@ export function shuffleSpreadLayout(doc: BookDocument, spreadIndex: number, asse
         layout[side] = MOSAIC_LAYOUT;
         continue;
       }
+      if (design) {
+        const t = templateOrThrow(design[side === 'left' ? 0 : 1]);
+        const typed = pagePhotos.map((p) => words.get(p.id)?.caption).find(Boolean);
+        elements.push(...layoutPage(doc, t, side, pagePhotos, { caption: typed ?? (captions ? dateRangeOf(pagePhotos) || undefined : undefined) }));
+        layout[side] = t.id;
+        continue;
+      }
       const special = spreadIndex === 0 && side === 'right' && pagePhotos.length === 1;
-      const t = special ? templateOrThrow('title-photo') : chooseTemplate(story ? { ...preset, templateWeights: STORY_TEMPLATES } : preset, pagePhotos, avoid, rng, doc, side);
+      const t = special ? templateOrThrow(arrangement?.title ?? 'title-photo') : chooseTemplate(story ? { ...preset, templateWeights: STORY_TEMPLATES } : preset, pagePhotos, avoid, rng, doc, side);
       const typed = pagePhotos.map((p) => words.get(p.id)?.caption).find(Boolean);
       const text = special ? { title: doc.title, subtitle: doc.subtitle } : { caption: typed ?? (captions ? dateRangeOf(pagePhotos) || undefined : undefined), body: body ?? (long ? STORY_PLACEHOLDER : undefined), label: dateRangeOf(pagePhotos) || undefined };
       elements.push(...layoutPage(doc, t, side, pagePhotos, text));
@@ -449,7 +462,7 @@ export function applyMosaicLayout(doc: BookDocument, spreadIndex: number, side: 
     ? { x: doc.style.marginOuterMm, y: doc.style.marginTopMm, w: doc.settings.trimWidthMm * 2 - 2 * doc.style.marginOuterMm, h: doc.settings.trimHeightMm - doc.style.marginTopMm - doc.style.marginBottomMm }
     : pageContentRect(side, doc.settings, doc.style);
   const { elements } = layoutCollage(doc, box, photos, { style: 'mosaic', gapMm: doc.style.gapMm, seed });
-  const keepIds = new Set(affected.filter((e) => (e.type !== 'image' && !e.decor) || e.locked).map((e) => e.id));
+  const keepIds = new Set(affected.filter((e) => (e.type !== 'image' && !e.decor && !e.layoutPart) || e.locked).map((e) => e.id));
   const affectedIds = new Set(affected.map((e) => e.id));
   return produce(doc, (d) => {
     const s = d.spreads[spreadIndex];
@@ -472,6 +485,11 @@ export function applyCoverTemplate(doc: BookDocument, templateId: string, assets
     // Use the title photo if there is one, else the first photos in the book.
     const used = doc.spreads.flatMap((s) => s.elements).filter((e): e is ImageElement => e.type === 'image' && !!e.assetId).map((e) => assets.get(e.assetId!)).filter((a): a is PhotoAsset => !!a);
     photos = chooseCoverPhotos(used.length ? used : fallback, () => 0, used[0]);
+  } else {
+    // Covers with several photos take more from the book.
+    const used = doc.spreads.flatMap((s) => s.elements).flatMap((e) => (e.type === 'image' && e.assetId && assets.has(e.assetId) ? [assets.get(e.assetId)!] : []));
+    const step = Math.max(1, Math.floor(used.length / 6));
+    photos = { ...photos, more: [...(photos.more ?? []), ...used.filter((_, i) => i % step === 0), ...used.filter((_, i) => i % step !== 0)] };
   }
   const cover = makeCover(doc, templateId, photos, doc.cover?.id);
   return { ...doc, cover: { ...cover, elements: keepPhotoEdits(doc.cover?.elements ?? [], cover.elements) } };

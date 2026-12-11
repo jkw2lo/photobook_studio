@@ -150,6 +150,8 @@ interface ElementBase {
   /** Page decoration from a book template (see core/decor): a shape it added, or a photo it cut or
    * framed. Taken off again when the template, theme or layout changes. */
   decor?: boolean;
+  /** Drawn by the page's layout (a colour panel or a line): goes when the layout changes. */
+  layoutPart?: boolean;
 }
 
 export interface ImageElement extends ElementBase {

@@ -1,0 +1,306 @@
+import type { BookDocument, BookStyle, PhotoAsset } from './model';
+import type { PageSide } from './book';
+import { bestAssignment, minDpiFor, slotSize, type SlotSize } from './layout';
+import type { Rng } from './random';
+import type { StylePreset } from './styles';
+import { resolveTemplate, template } from './templates';
+
+// Arrangements: how a book template (or layout style) lays its photos out. Each is a short sequence
+// of spreads, every one a left and a right page designed to face each other, repeated through the
+// book. The draft follows that rhythm, stepping off it only where the photos' shapes ask for it.
+
+export type SpreadDesign = readonly [left: string, right: string];
+
+export interface Arrangement {
+  /** Spreads in order, as page layout ids. The first is the signature one previews show. */
+  spreads: SpreadDesign[];
+  /** Layouts for a page on its own: the last page, or one facing a page of text. */
+  pages: string[];
+  /** Layout of the title page. */
+  title: string;
+  /** Share of spreads given to a single panorama. */
+  panoramas: number;
+  /** Margins and the like, where the style's own don't suit. */
+  style?: Partial<Pick<BookStyle, 'marginOuterMm' | 'marginInnerMm' | 'marginTopMm' | 'marginBottomMm' | 'gapMm' | 'imageBorderMm'>>;
+}
+
+const margins = (outer: number, top: number, bottom: number, gapMm: number, inner = outer + 2): Arrangement['style'] => ({
+  marginOuterMm: outer, marginInnerMm: inner, marginTopMm: top, marginBottomMm: bottom, gapMm,
+});
+
+const SNAPSHOTS: Arrangement = {
+  spreads: [['snap-hero', 'snap-trio'], ['snap-duo', 'snap-duo'], ['snap-booth', 'snap-hero'], ['snap-trio', 'snap-duo'], ['snap-hero', 'snap-duo'], ['snap-hero', 'snap-hero']],
+  pages: ['snap-duo', 'snap-hero', 'snap-trio'], title: 'title-photo', panoramas: 0,
+};
+
+/** By layout style: what drafts without a template use. (Collage and build-your-own plan pages their own way.) */
+const BY_STYLE: Record<string, Arrangement> = {
+  minimalist: {
+    spreads: [['matted', 'keepsake'], ['landscape-stack', 'portrait-plate'], ['matted', 'matted'], ['duo-tall', 'matted']],
+    pages: ['matted', 'keepsake', 'landscape-stack'], title: 'title-small', panoramas: 0.12,
+  },
+  editorial: {
+    spreads: [['full-bleed', 'duo-rows'], ['half-outer', 'half-low'], ['hero-column', 'full-bleed'], ['single-margin', 'trio-hero-left'], ['horizon-one', 'horizon-two'], ['single-margin', 'single-margin']],
+    pages: ['single-margin', 'duo-rows', 'trio-hero-left'], title: 'title-edge', panoramas: 0.3,
+  },
+  scrapbook: SNAPSHOTS,
+  documentary: {
+    spreads: [['hero-strip', 'six-grid'], ['specimen', 'notes-column'], ['hero-column', 'quad-grid'], ['single-captioned', 'duo-rows'], ['trio-hero-top', 'hero-strip'], ['single-captioned', 'single-captioned']],
+    pages: ['hero-strip', 'duo-rows', 'single-captioned', 'six-grid'], title: 'title-photo', panoramas: 0.12,
+  },
+};
+
+/** By book template. `base` is the layout style it belongs to: choosing another style sets this aside. */
+const BY_TEMPLATE: Record<string, Arrangement & { base: string }> = {
+  'just-photos': {
+    base: 'editorial', title: 'title-photo', panoramas: 0.12, style: margins(14, 14, 14, 4),
+    spreads: [['full-bleed', 'duo-rows'], ['single-margin', 'single-margin'], ['quad-grid', 'full-bleed'], ['duo-rows', 'single-margin']],
+    pages: ['single-margin', 'duo-rows', 'quad-grid'],
+  },
+  portfolio: {
+    base: 'minimalist', title: 'title-small', panoramas: 0.1, style: margins(24, 24, 26, 6, 22),
+    spreads: [['matted-low', 'matted'], ['matted', 'matted'], ['matted', 'trio-line'], ['matted', 'matted-low']],
+    pages: ['matted', 'trio-line'],
+  },
+  'fine-line': {
+    base: 'minimalist', title: 'title-small', panoramas: 0, style: margins(22, 22, 22, 4, 22),
+    spreads: [['quad-plate', 'portrait-plate'], ['portrait-plate', 'portrait-plate'], ['landscape-stack', 'portrait-plate'], ['matted', 'quad-plate'], ['matted', 'matted']],
+    pages: ['portrait-plate', 'landscape-stack', 'matted', 'quad-plate'],
+  },
+  'travel-journal': { base: 'scrapbook', ...SNAPSHOTS },
+  'field-notes': {
+    base: 'documentary', title: 'title-photo', panoramas: 0.08, style: margins(16, 16, 18, 3),
+    spreads: [['hero-strip', 'specimen'], ['notes-column', 'single-margin'], ['specimen', 'hero-strip'], ['specimen', 'specimen']],
+    pages: ['specimen', 'notes-column', 'hero-strip'],
+  },
+  coastline: {
+    base: 'editorial', title: 'title-edge', panoramas: 0.2, style: margins(12, 14, 14, 4, 12),
+    spreads: [['horizon-one', 'horizon-two'], ['full-bleed', 'horizon-one'], ['horizon-three', 'horizon-one'], ['horizon-one', 'horizon-one']],
+    pages: ['horizon-one', 'horizon-two', 'horizon-three'],
+  },
+  'instant-prints': {
+    base: 'scrapbook', title: 'title-photo', panoramas: 0,
+    spreads: [['prints-four', 'prints-one'], ['prints-fan', 'prints-two'], ['prints-one', 'prints-fan'], ['prints-two', 'prints-four'], ['prints-one', 'prints-one']],
+    pages: ['prints-two', 'prints-one', 'prints-fan', 'prints-four'],
+  },
+  family: {
+    base: 'documentary', title: 'title-photo', panoramas: 0.06, style: margins(12, 12, 14, 2.5),
+    spreads: [['nine-grid', 'full-bleed'], ['hero-column', 'hero-strip'], ['duo-rows', 'six-grid'], ['full-bleed', 'trio-hero-top'], ['single-margin', 'single-margin']],
+    pages: ['hero-strip', 'single-margin', 'trio-hero-top', 'six-grid', 'nine-grid'],
+  },
+  baby: {
+    base: 'minimalist', title: 'title-small', panoramas: 0, style: margins(18, 18, 20, 5, 18),
+    spreads: [['circle-one', 'bubbles'], ['circle-one', 'circle-one'], ['quad-plate', 'circle-one'], ['bubbles', 'bubbles']],
+    pages: ['circle-one', 'bubbles', 'quad-plate'],
+  },
+  'little-adventures': {
+    base: 'editorial', title: 'title-photo', panoramas: 0, style: margins(13, 13, 15, 5),
+    spreads: [['pinwheel', 'checker'], ['single-margin', 'duo-rows'], ['checker', 'trio-hero-left'], ['single-margin', 'pinwheel'], ['single-margin', 'single-margin']],
+    pages: ['single-margin', 'checker', 'trio-hero-top', 'pinwheel'],
+  },
+  wedding: {
+    base: 'minimalist', title: 'title-small', panoramas: 0.1, style: margins(22, 22, 24, 6, 20),
+    spreads: [['full-bleed', 'keepsake'], ['duo-tall', 'matted'], ['keepsake', 'full-bleed'], ['landscape-stack', 'keepsake'], ['matted', 'keepsake']],
+    pages: ['keepsake', 'matted', 'duo-tall'],
+  },
+  arches: {
+    base: 'minimalist', title: 'title-small', panoramas: 0, style: margins(18, 18, 20, 5, 18),
+    spreads: [['arch-one', 'arch-three'], ['full-bleed', 'arch-one'], ['arch-two', 'arch-two'], ['arch-three', 'full-bleed'], ['arch-one', 'arch-one']],
+    pages: ['arch-one', 'arch-two', 'arch-three'],
+  },
+  garden: {
+    base: 'editorial', title: 'title-small', panoramas: 0, style: margins(16, 18, 18, 5, 16),
+    spreads: [['portrait-plate', 'border-cameo'], ['border-cameo', 'border-cameo'], ['landscape-stack', 'portrait-plate'], ['portrait-plate', 'full-bleed']],
+    pages: ['portrait-plate', 'border-cameo', 'landscape-stack'],
+  },
+  evening: {
+    base: 'editorial', title: 'title-small', panoramas: 0.1, style: margins(15, 15, 15, 0, 15),
+    spreads: [['triptych', 'deco-frame'], ['deco-frame', 'full-bleed'], ['deco-frame', 'triptych'], ['deco-frame', 'deco-frame']],
+    pages: ['deco-frame', 'triptych'],
+  },
+  'year-review': {
+    base: 'collage', title: 'title-edge', panoramas: 0.1,
+    spreads: [['tiles-five', 'tiles-four'], ['tiles-two', 'full-bleed'], ['tiles-four', 'tiles-five'], ['full-bleed', 'tiles-four'], ['full-bleed', 'full-bleed']],
+    pages: ['tiles-two', 'full-bleed', 'tiles-four', 'tiles-five'],
+  },
+  'colour-block': {
+    base: 'editorial', title: 'title-edge', panoramas: 0.08, style: margins(14, 14, 14, 4),
+    spreads: [['block-full', 'block-side'], ['full-bleed', 'block-foot'], ['block-side', 'full-bleed'], ['block-foot', 'block-full']],
+    pages: ['block-foot', 'block-side', 'block-full'],
+  },
+  'film-roll': {
+    base: 'documentary', title: 'title-edge', panoramas: 0, style: margins(12, 12, 14, 2.5),
+    spreads: [['film-strips', 'film-frame'], ['film-frame', 'film-frame'], ['film-frame', 'film-strips'], ['full-bleed', 'trio-hero-top']],
+    pages: ['film-frame', 'trio-hero-top', 'film-strips'],
+  },
+  monochrome: {
+    base: 'editorial', title: 'title-edge', panoramas: 0.15, style: margins(14, 14, 16, 3),
+    spreads: [['half-outer', 'half-low'], ['duo-rows', 'full-bleed'], ['half-low', 'half-outer'], ['full-bleed', 'keepsake'], ['half-outer', 'half-outer']],
+    pages: ['half-low', 'half-outer', 'duo-rows'],
+  },
+};
+
+/** How a book's pages are arranged: by its template, unless a different layout style was picked for it. */
+export function arrangementFor(templateId: string | undefined, stylePresetId: string): Arrangement | undefined {
+  const t = templateId ? BY_TEMPLATE[templateId] : undefined;
+  return t?.base === stylePresetId ? t : BY_STYLE[stylePresetId];
+}
+
+const photosOn = (id: string) => template(id)!.imageCount;
+const photosIn = (d: SpreadDesign) => photosOn(d[0]) + photosOn(d[1]);
+
+/** The style as the draft sees it, with an arrangement's layouts and pacing in place of its own. */
+export function arrangedPreset(preset: StylePreset, a: Arrangement): StylePreset {
+  const ids = [...new Set([...a.spreads.flat(), ...a.pages])];
+  return {
+    ...preset, layoutMode: 'templates',
+    density: a.spreads.reduce((n, d) => n + photosIn(d), 0) / (2 * a.spreads.length),
+    maxPerPage: Math.max(...ids.map(photosOn)),
+    heroSpreadShare: a.panoramas,
+    templateWeights: { ...Object.fromEntries(ids.map((id) => [id, 1])), 'title-photo': 1, 'chapter-divider': 1, ...(a.panoramas ? { panorama: 1 } : {}) },
+  };
+}
+
+/** The spread of a book that shows its arrangement off: the `nth` one laid out to the signature design. */
+export function signatureSpread(doc: BookDocument, nth = 0): number | undefined {
+  const a = arrangementFor(doc.template, doc.style.presetId);
+  if (!a) return undefined;
+  for (const [l, r] of a.spreads) {
+    const found = doc.spreads.flatMap((s, i) => (s.layout?.left === l && s.layout.right === r ? [i] : []));
+    if (found.length) return found[nth % found.length];
+  }
+  return undefined;
+}
+
+// ---- dealing photos out ------------------------------------------------------------------------
+
+/** Pages to fill, in order: a whole spread, or one page on its own. */
+export type PageUnit = readonly PageSide[];
+
+export interface PagePlan {
+  template: string;
+  photos: PhotoAsset[];
+}
+
+interface Choice {
+  /** One layout per page of the unit. */
+  layouts: string[];
+  total: number;
+  /** Which design of the arrangement it is (mirrored ones share their number). */
+  design: number;
+  mirrored: boolean;
+  /** Every photo frame, over all its pages. */
+  frames: SlotSize[];
+}
+
+function choicesFor(doc: Pick<BookDocument, 'settings' | 'style'>, a: Arrangement, unit: PageUnit): Choice[] {
+  const make = (layouts: string[], design: number, mirrored: boolean): Choice => ({
+    layouts, design, mirrored, total: layouts.reduce((n, id) => n + photosOn(id), 0),
+    frames: layouts.flatMap((id, i) => resolveTemplate(template(id)!, unit[i], doc.settings, doc.style).filter((r) => r.slot.kind === 'image').map(slotSize)),
+  });
+  if (unit.length === 1) return a.pages.map((id, i) => make([id], i, false));
+  const listed = new Set(a.spreads.map((d) => d.join()));
+  return a.spreads.flatMap(([l, r], i) => [make([l, r], i, false), ...(l !== r && !listed.has(`${r},${l}`) ? [make([r, l], i, true)] : [])]);
+}
+
+/** About how many photos these units hold when the arrangement runs in order. */
+export function usualPhotoCount(a: Arrangement, spreads: number, singles: number): { usual: number; most: number } {
+  let usual = 0;
+  for (let i = 0; i < spreads; i++) usual += photosIn(a.spreads[i % a.spreads.length]);
+  for (let i = 0; i < singles; i++) usual += photosOn(a.pages[i % a.pages.length]);
+  return { usual, most: spreads * Math.max(...a.spreads.map(photosIn)) + singles * Math.max(...a.pages.map(photosOn)) };
+}
+
+/**
+ * Deal photos (in time order) over the units. Follows the arrangement's order, avoids repeating a
+ * spread, and looks for the sequence whose frames suit the photos' shapes best. When no sequence
+ * holds exactly this many, the least wanted ones (by `score`; never a favourite) are left out.
+ * Null when there are too few photos to fill the pages this way, or too many favourites.
+ */
+export function planUnits(
+  doc: Pick<BookDocument, 'settings' | 'style'>,
+  a: Arrangement,
+  units: PageUnit[],
+  all: PhotoAsset[],
+  score: (p: PhotoAsset) => number,
+  rng: Rng,
+  explore: boolean,
+): PagePlan[] | null {
+  if (!units.length) return null;
+  const cache = new Map<string, Choice[]>();
+  const choices = units.map((u) => {
+    const key = u.join();
+    if (!cache.has(key)) cache.set(key, choicesFor(doc, a, u));
+    return cache.get(key)!;
+  });
+
+  // How many photos can be placed, and which.
+  let sums = new Set([0]);
+  for (const cs of choices) sums = new Set([...sums].flatMap((s) => cs.map((c) => s + c.total)).filter((s) => s <= all.length));
+  if (!sums.size) return null;
+  const total = Math.max(...sums);
+  const spare = [...all].filter((p) => !p.favorite).sort((x, y) => score(x) - score(y)).slice(0, all.length - total);
+  if (spare.length < all.length - total) return null;
+  const out = new Set(spare);
+  const photos = all.filter((p) => !out.has(p));
+
+  const minDpi = minDpiFor(doc);
+  const fits = new Map<Choice, Map<number, number>>();
+  const fit = (c: Choice, at: number) => {
+    if (!fits.has(c)) fits.set(c, new Map());
+    const m = fits.get(c)!;
+    if (!m.has(at)) m.set(at, bestAssignment(c.frames, photos.slice(at, at + c.total), minDpi).cost);
+    return m.get(at)!;
+  };
+
+  // Cheapest way to have laid out the first units with the first photos, ending on each choice.
+  interface Step { cost: number; choice: Choice; from: Step | null }
+  let states = new Map<number, Step[]>([[0, []]]);
+  let turn = { 1: 0, 2: 0 };
+  units.forEach((u, i) => {
+    const cs = choices[i];
+    const size = u.length as 1 | 2;
+    const due = turn[size] % (size === 2 ? a.spreads.length : a.pages.length);
+    turn = { ...turn, [size]: turn[size] + 1 };
+    const whim = cs.map(() => (explore ? rng() * 1.2 : 0));
+    const next = new Map<number, Step[]>();
+    for (const [at, steps] of states) {
+      cs.forEach((c, k) => {
+        if (at + c.total > photos.length) return;
+        const own = fit(c, at) + whim[k] + (c.design === due ? 0 : c.design === 0 ? 0.3 : 0.4) + (c.mirrored ? 0.06 : 0);
+        let best: Step | null = null;
+        for (const s of i === 0 ? [null] : steps) {
+          const p = s?.choice;
+          const again = !p || p.layouts.length !== c.layouts.length || p.design !== c.design ? 0 : p.mirrored === c.mirrored ? 0.5 : 0.25;
+          const cost = (s?.cost ?? 0) + own + again;
+          if (!best || cost < best.cost) best = { cost, choice: c, from: s };
+        }
+        if (!best) return;
+        const list = next.get(at + c.total) ?? [];
+        list.push(best);
+        next.set(at + c.total, list);
+      });
+    }
+    states = next;
+  });
+  let last = (states.get(photos.length) ?? []).reduce<Step | null>((b, s) => (!b || s.cost < b.cost ? s : b), null);
+  if (!last) return null;
+  const steps: Step[] = [];
+  for (; last; last = last.from) steps.unshift(last);
+
+  // Share each unit's photos over its pages by shape.
+  const plans: PagePlan[] = [];
+  let at = 0;
+  for (const { choice: c } of steps) {
+    const own = photos.slice(at, at + c.total);
+    at += c.total;
+    const { order } = bestAssignment(c.frames, own, minDpi);
+    let frame = 0;
+    for (const id of c.layouts) {
+      const n = photosOn(id);
+      plans.push({ template: id, photos: order.slice(frame, frame + n).sort((x, y) => x - y).map((k) => own[k]) });
+      frame += n;
+    }
+  }
+  return plans;
+}

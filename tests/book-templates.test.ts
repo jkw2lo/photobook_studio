@@ -2,7 +2,7 @@
 // add-on pages (contents, text sections, quotes…); the contents page keeps itself up to date.
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
-  BOOK_TEMPLATES, PAGE_ADDONS, addTextPage, applyBookTemplate, applyPageAddon, bookTemplate, bookTheme, changeTheme, contentsEntries, createBook, currentOptions, decorateBook, draftBook,
+  BOOK_TEMPLATES, COVER_TEMPLATES, PAGE_ADDONS, STYLE_PRESETS, arrangementFor, applyCoverTemplate, shuffleSpreadLayout, signatureSpread, template, addTextPage, applyBookTemplate, applyPageAddon, bookTemplate, bookTheme, changeTheme, contentsEntries, createBook, currentOptions, decorateBook, draftBook,
   generateDraft, insertAddonSpread, insertSpreadAfter, preflight, printablePages, refreshContents, removeBookTemplate, removeSpread, removeTextPages, textPages, validateDocument,
   type BookDocument, type ImageElement, type PhotoAsset, type TextElement,
 } from '../src/core';
@@ -175,7 +175,7 @@ describe('book templates', () => {
     const prints = applyBookTemplate(book24(), assets, 'instant-prints', { options: { decor: [] } }).doc;
     const quiet = applyBookTemplate(book24(), assets, 'portfolio', { options: { decor: [] } }).doc;
     const shape = (d: BookDocument) => d.spreads.map((s) => s.elements.map((e) => [e.id, e.xMm, e.yMm, e.widthMm, e.heightMm].map((v) => (typeof v === 'number' ? v.toFixed(3) : v))));
-    for (const kind of ['tape', 'prints', 'arches', 'rounded', 'keyline', 'corners', 'block', 'film', 'bw', 'pattern:dots']) {
+    for (const kind of ['tape', 'prints', 'arches', 'rounded', 'circles', 'ovals', 'keyline', 'corners', 'block', 'film', 'bw', 'pattern:dots']) {
       const bare = kind === 'corners' ? quiet : prints; // corners go on straight photos only
       const on = decorateBook(bare, [kind]);
       expect(on, kind).not.toEqual(bare);
@@ -190,6 +190,87 @@ describe('book templates', () => {
     const withLock = { ...doc, spreads: doc.spreads.map((s, i) => (i === 4 ? locked : s)) };
     const { doc: themed } = applyBookTemplate(withLock, assets, 'wedding');
     expect(themed.spreads.some((s) => s.id === locked.id && s.locked)).toBe(true);
+  });
+});
+
+describe('arrangements: spreads designed as a whole', () => {
+  const mixed = (n = 60) => Array.from({ length: n }, (_, i) => fakeAsset({ day: 1 + Math.floor(i / 20), minute: (i % 20) * 25, ...(i % 3 === 1 ? { widthPx: 4000, heightPx: 6000 } : { widthPx: 6000, heightPx: 4000 }) }));
+  const layouts = (doc: BookDocument) => doc.spreads.slice(1, -1).map((s) => s.layout?.spread ?? `${s.layout?.left}|${s.layout?.right}`);
+
+  it('no two templates look alike: each has its own spreads, and its own cover', () => {
+    const own = BOOK_TEMPLATES.map((t) => arrangementFor(t.id, t.stylePresetId)!);
+    expect(new Set(own.map((a) => a.spreads[0].join('|'))).size).toBe(BOOK_TEMPLATES.length);
+    expect(new Set(BOOK_TEMPLATES.map((t) => t.cover)).size).toBe(BOOK_TEMPLATES.length);
+    for (const t of BOOK_TEMPLATES) expect(COVER_TEMPLATES.some((c) => c.id === t.cover), t.id).toBe(true);
+  });
+
+  it('every arrangement is made of real page layouts, and can stretch to few photos', () => {
+    for (const a of [...BOOK_TEMPLATES.map((t) => arrangementFor(t.id, t.stylePresetId)!), ...STYLE_PRESETS.flatMap((p) => arrangementFor(undefined, p.id) ?? [])]) {
+      for (const id of [...a.spreads.flat(), ...a.pages, a.title]) expect(template(id), id).toBeDefined();
+      expect(Math.min(...a.spreads.map(([l, r]) => template(l)!.imageCount + template(r)!.imageCount))).toBeLessThanOrEqual(3);
+    }
+  });
+
+  it.each(BOOK_TEMPLATES.map((t) => t.id))('%s: every spread is one of its own designs, and the signature one is there to preview', (id) => {
+    const assets = mixed();
+    const { doc } = applyBookTemplate(book24(), assets, id);
+    const a = arrangementFor(id, bookTemplate(id)!.stylePresetId)!;
+    const designs = new Set(['panorama', ...a.spreads.flatMap(([l, r]) => [`${l}|${r}`, `${r}|${l}`])]);
+    for (const l of layouts(doc)) expect(designs.has(l), l).toBe(true);
+    expect(signatureSpread(doc)).toBeDefined();
+    const used = doc.spreads.flatMap((s) => s.elements).flatMap((e) => (e.type === 'image' && e.assetId ? [e.assetId] : []));
+    expect(new Set(used).size, 'no photo twice').toBe(used.length);
+    expect(shownIssues(doc, assets)).toEqual([]);
+  });
+
+  it.each(['sq8', 'land10x8', 'port8x10', 'a4p'])('every template fits a %s book, covers included', (sizeId) => {
+    const assets = mixed();
+    for (const t of BOOK_TEMPLATES) {
+      const { doc } = applyBookTemplate(createBook({ title: 'Our long summer in Portugal', pages: 24, sizeId }), assets, t.id);
+      const bad = preflight(doc, new Map(assets.map((a) => [a.id, a]))).filter((i) => ['off-page', 'bleed-gap', 'empty-frame', 'inside-cover'].includes(i.code));
+      expect(bad.map((i) => i.message), t.id).toEqual([]);
+    }
+  });
+
+  it('favourites are never the photos left out', () => {
+    const assets = mixed(90).map((a, i) => (i % 9 === 0 ? { ...a, favorite: true } : a));
+    for (const t of BOOK_TEMPLATES) {
+      const used = photosIn(applyBookTemplate(book24(), assets, t.id).doc);
+      expect(assets.filter((a) => a.favorite && !used.has(a.id)).length, t.id).toBe(0);
+    }
+  });
+
+  it('picking another layout style sets the template’s own spreads aside', () => {
+    const { doc } = applyBookTemplate(book24(), mixed(), 'film-roll', { options: { stylePresetId: 'minimalist' } });
+    expect(layouts(doc).some((l) => l.includes('film'))).toBe(false);
+  });
+
+  it('colour panels belong to their layout: they follow the theme, and go when the page is laid out again', () => {
+    const assets = mixed();
+    const doc = applyBookTemplate(book24(), assets, 'colour-block').doc;
+    const parts = (d: BookDocument) => d.spreads.flatMap((s) => s.elements).filter((e) => e.layoutPart);
+    expect(parts(doc).length).toBeGreaterThan(4);
+    const red = changeTheme(doc, 'kraft', false);
+    expect(parts(red).every((e) => e.type === 'shape' && e.fill === bookTheme('kraft')!.accent)).toBe(true);
+    const i = doc.spreads.findIndex((s) => s.elements.some((e) => e.layoutPart));
+    const map = new Map(assets.map((a) => [a.id, a]));
+    for (let seed = 1; seed < 12; seed++) {
+      const s = shuffleSpreadLayout(doc, i, map, seed).spreads[i];
+      const wanted = (['left', 'right'] as const).flatMap((side) => template(s.layout?.[side] ?? '')?.slots ?? []).filter((x) => x.kind === 'panel').length;
+      expect(s.elements.filter((e) => e.layoutPart).length).toBe(wanted);
+    }
+  });
+
+  it.each(COVER_TEMPLATES.map((c) => c.id))('%s: works with many photos, one, or none, and keeps the front photo when applied again', (id) => {
+    const assets = mixed(12);
+    const map = new Map(assets.map((a) => [a.id, a]));
+    const doc = applyBookTemplate({ ...book24(), subtitle: 'March 2026' }, assets, 'just-photos').doc;
+    const once = applyCoverTemplate(doc, id, map, assets);
+    const front = (d: BookDocument) => d.cover!.elements.filter((e): e is ImageElement => e.type === 'image').map((e) => e.assetId);
+    expect(front(applyCoverTemplate(once, id, map, assets))).toEqual(front(once));
+    expect(new Set(front(once)).size).toBe(front(once).length);
+    expect(once.cover!.elements.filter((e) => e.type === 'text' && e.role === 'title').length).toBe(1);
+    for (const some of [[], assets.slice(0, 1)]) expect(applyCoverTemplate(createBook({ title: 'T' }), id, new Map(some.map((a) => [a.id, a])), some).cover!.elements.length).toBeGreaterThan(0);
   });
 });
 
