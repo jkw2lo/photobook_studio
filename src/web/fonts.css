@@ -72,6 +72,12 @@
 @import '@fontsource/oswald/500.css';
 @import '@fontsource/oswald/600.css';
 @import '@fontsource/oswald/700.css';
+@import '@fontsource/ibm-plex-sans/300.css';
+@import '@fontsource/ibm-plex-sans/300-italic.css';
+@import '@fontsource/ibm-plex-sans/400.css';
+@import '@fontsource/ibm-plex-sans/400-italic.css';
+@import '@fontsource/ibm-plex-sans/500.css';
+@import '@fontsource/ibm-plex-sans/500-italic.css';
 @import '@fontsource/syne/400.css';
 @import '@fontsource/syne/500.css';
 @import '@fontsource/syne/600.css';
@@ -119,6 +125,14 @@
 @import '@fontsource/cormorant-garamond/600-italic.css';
 @import '@fontsource/cormorant-garamond/700.css';
 @import '@fontsource/cormorant-garamond/700-italic.css';
+@import '@fontsource/spectral/300.css';
+@import '@fontsource/spectral/300-italic.css';
+@import '@fontsource/spectral/400.css';
+@import '@fontsource/spectral/400-italic.css';
+@import '@fontsource/spectral/500.css';
+@import '@fontsource/spectral/500-italic.css';
+@import '@fontsource/shippori-mincho/400.css';
+@import '@fontsource/shippori-mincho/500.css';
 @import '@fontsource/libre-baskerville/400.css';
 @import '@fontsource/libre-baskerville/400-italic.css';
 @import '@fontsource/libre-baskerville/500.css';

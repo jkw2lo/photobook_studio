@@ -16,6 +16,7 @@ import { MIX_PAGES, MIX_STYLE, bookPreset, mixFromStyle, styleFromMix } from './
 import { PATTERNS } from './patterns';
 import { stylePreset } from './styles';
 import { applyTheme, bookTheme } from './themes';
+import { EDITION_TEMPLATES } from './editions';
 import { recolorLinkedText, restyleText } from './typography';
 
 // Book templates: a complete look for a whole book. Each is a starting point made of parts that can
@@ -40,10 +41,12 @@ export interface BookTemplate {
   opener: string;
 }
 
-export type TemplateCategory = 'Coffee table' | 'Simple' | 'Travel' | 'Family' | 'Occasion' | 'Bold';
-export const TEMPLATE_CATEGORIES: TemplateCategory[] = ['Coffee table', 'Simple', 'Travel', 'Family', 'Occasion', 'Bold'];
+export type TemplateCategory = 'Editions' | 'Coffee table' | 'Simple' | 'Travel' | 'Family' | 'Occasion' | 'Bold';
+export const TEMPLATE_CATEGORIES: TemplateCategory[] = ['Editions', 'Coffee table', 'Simple', 'Travel', 'Family', 'Occasion', 'Bold'];
 
 export const BOOK_TEMPLATES: BookTemplate[] = [
+  // ---- editions: designed and reviewed in the Design Lab first (see design-lab/ and src/core/editions.ts)
+  ...EDITION_TEMPLATES,
   // ---- coffee table
   { id: 'swiss', name: 'Swiss', category: 'Coffee table', description: 'A hard grid, one red, and numerals as big as the photos.', stylePresetId: 'editorial', themeId: 'swiss', cover: 'ct-swiss', decor: ['folio:swiss'], front: ['contents'], back: ['colophon'], opener: 'opener' },
   { id: 'tabloid', name: 'Tabloid', category: 'Coffee table', description: 'Black on yellow, thick frames, headlines that shout.', stylePresetId: 'editorial', themeId: 'tabloid', cover: 'ct-tabloid', decor: ['folio:tabloid'], front: ['contents'], back: ['the-end'], opener: 'opener' },

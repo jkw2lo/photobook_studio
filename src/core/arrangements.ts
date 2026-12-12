@@ -4,6 +4,7 @@ import { bestAssignment, makeImageElement, minDpiFor, placeSubjectOffSpine, slot
 import type { Rng } from './random';
 import type { StylePreset } from './styles';
 import { resolveTemplate, template } from './templates';
+import { EDITION_ARRANGEMENTS } from './editions';
 
 // Arrangements: how a book template (or layout style) lays its photos out. Each is a short sequence
 // of spreads, every one a left and a right page designed to face each other, repeated through the
@@ -21,8 +22,10 @@ export interface Arrangement {
   title: string;
   /** Share of spreads given to a single panorama. */
   panoramas: number;
+  /** Designs (by their first layout) used only when the rhythm calls for them: pauses and openers that lose their point if repeated. */
+  rare?: string[];
   /** Margins and the like, where the style's own don't suit. */
-  style?: Partial<Pick<BookStyle, 'marginOuterMm' | 'marginInnerMm' | 'marginTopMm' | 'marginBottomMm' | 'gapMm' | 'imageBorderMm'>>;
+  style?: Partial<Pick<BookStyle, 'marginOuterMm' | 'marginInnerMm' | 'marginTopMm' | 'marginBottomMm' | 'gapMm' | 'imageBorderMm' | 'imageBorderColor'>>;
 }
 
 const margins = (outer: number, top: number, bottom: number, gapMm: number, inner = outer + 2): Arrangement['style'] => ({
@@ -201,6 +204,8 @@ const BY_TEMPLATE: Record<string, Arrangement & { base: string }> = {
     spreads: [['half-outer', 'half-low'], ['duo-rows', 'full-bleed'], ['half-low', 'half-outer'], ['full-bleed', 'keepsake'], ['half-outer', 'half-outer']],
     pages: ['half-low', 'half-outer', 'duo-rows'],
   },
+  // Editions (validated in the Design Lab; see src/core/editions.ts)
+  ...EDITION_ARRANGEMENTS,
 };
 
 /** How a book's pages are arranged: by its template, unless a different layout style was picked for it. */
@@ -347,7 +352,8 @@ export function planUnits(
     for (const [at, steps] of states) {
       cs.forEach((c, k) => {
         if (at + c.total > photos.length) return;
-        const own = fit(c, at) + whim[k] + (c.design === due ? 0 : c.design === 0 ? 0.3 : 0.4) + (c.mirrored ? 0.06 : 0);
+        const rare = c.design !== due && a.rare?.includes(c.layouts[0]) ? 0.9 : 0;
+        const own = fit(c, at) + whim[k] + (c.design === due ? 0 : c.design === 0 ? 0.3 : 0.4) + (c.mirrored ? 0.06 : 0) + rare;
         let best: Step | null = null;
         for (const s of i === 0 ? [null] : steps) {
           const p = s?.choice;

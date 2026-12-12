@@ -65,6 +65,8 @@ Autosave runs about 0.6 s after every edit. **Print › Versions** restores any 
 
 ## Book templates and page designs
 
+**Editions** come first: six complete book designs (Editorial Travel, Japanese Quiet, Fine Art Monograph, Grand Tour, Atelier and Heritage Edition) that were designed, reviewed and refined in the **Design Lab** (`design-lab/`, `docs/DESIGN_LAB.md`) before being added to the app. New themes and templates follow the same route; see `CLAUDE.md`.
+
 **Guided setup.** A new project opens in a short walk-through: photos, style (how they are arranged), template, theme (colours and type), then words. Every choice is previewed with your own photos, the whole book at a time, and nothing is made until **Create my book**. Skip it at any point; posters get a shorter version.
 
 **Book templates** (Layout › Templates): twenty-nine designs. First come the coffee-table editions, each a complete art direction with its own type, colours, grid, page numbers, title page and cover: Swiss, Tabloid, Riviera, Cinema, Tokyo, XXL, Modular, Catalogue, Monograph, Print studio and Colour field. Then the rest, from Just photos and Fine line to Coastline (a travel-magazine feature), Casa (interiors), Black tie (fashion), Instant prints and Film roll. **Browse templates** (or **Change…**) shows them all on your photos before you pick, each with its cover and three of its spreads. Every template has its own cover and its own short sequence of spreads, with facing pages designed together; the draft follows that order, and steps off it only where your photos' shapes need it. A template is a starting point made of parts you can change separately afterwards:

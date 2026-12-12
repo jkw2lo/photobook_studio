@@ -71,6 +71,43 @@ Your feedback: Quiet felt too empty; Monograph is the one you'd pick; real trips
 - The crop check counts only cropped area, so it flags focal-safe crops too. It should weigh focal points.
 - A spread-crossing hero should only be offered for photos whose subject passes the fold check.
 
+## 2c. In the app: the six Editions (round 4)
+
+The six identities now ship as book templates in a new **Editions** category, first in the template picker. They live in `src/core/editions.ts`, built from the app's own parts:
+- a type pack and a theme each;
+- layouts generated from each identity's behaviour (bleed / quiet / plate / colour / butt / mat);
+- an arrangement holding its rhythm;
+- a book template with its own cover.
+
+They render through the normal editor, preflight and PDF export.
+
+**What the app's slot model keeps:**
+- frames in the photo's own shape;
+- feet and tops shared across the gutter;
+- bleeds and gutter-butted frames;
+- colour and dark pages;
+- titles turned on their side;
+- Heritage's white mats.
+
+**What it can't do yet:** resize frames from the photos (matched heights, balanced rows). Instead, the planner chooses the layout in each edition whose frames suit the photos best.
+
+**New planner option:** `rare` designs in an arrangement (pauses, openers, and Grand Tour's colour pages) are used only when the rhythm calls for them. Without it, a book with few photos per page repeated the one-photo pause four or five times.
+
+**How the editions were checked:** the editions were drafted and exported to PDF with the lab's photos (`scripts/render-editions.ts`), rasterised and reviewed spread by spread.
+
+**Still to improve:**
+- Some designs repeat in sparse books, for example Editorial's hero.
+- In the app, the editions are less finely tuned than in the lab. Moving the lab's photo-aware resolvers into the generator would close that gap.
+
+## How to design a new theme or template
+
+Every new look is designed in the lab first, then ported. The step-by-step rules are in `CLAUDE.md` at the repo root:
+1. Design it in the lab.
+2. Critique it in writing.
+3. Hold to the principles.
+4. Port it following `src/core/editions.ts`.
+5. Review it as a real exported book.
+
 ## 3. Architecture the lab proves out
 
 | Concern | Lab file | Becomes |

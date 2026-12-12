@@ -2,6 +2,7 @@ import type { BookDocument, BookStyle, Element } from './model';
 import { updateStyle } from './commands';
 import { gradeFromPreset } from './grade';
 import { DEFAULT_ACCENT } from './styles';
+import { EDITION_THEMES } from './editions';
 import { accentColor, applyTypePack, mixColor } from './typography';
 
 // Themes: a book's colours, type and photo tint, independent of how its pages are arranged. A theme
@@ -57,6 +58,8 @@ export const BOOK_THEMES: BookTheme[] = [
   { id: 'navy', name: 'Navy & gold', background: '#16233d', textColor: '#f4ecd8', accent: '#d4a94e', typePack: 'editorial' },
   { id: 'forest', name: 'Forest', background: '#1f2e26', textColor: '#efeadb', accent: '#c8a564', typePack: 'classic' },
   { id: 'plum', name: 'Plum', background: '#2e1f2e', textColor: '#f3e6ea', accent: '#d98fa6', typePack: 'romantic' },
+  // Editions (validated in the Design Lab; see src/core/editions.ts)
+  ...EDITION_THEMES,
 ];
 
 export function bookTheme(id: string | undefined): BookTheme | undefined {

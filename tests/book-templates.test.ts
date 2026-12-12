@@ -262,7 +262,10 @@ describe('arrangements: spreads designed as a whole', () => {
   });
 
   it('photos in spread layouts run across the fold, and can be turned round', () => {
-    const spreads = TEMPLATES.filter((t) => t.scope === 'spread' && t.imageCount > 0 && t.id !== 'panorama');
+    // Edition spreads are composed page by page (every slot names its page) so facing pages keep their
+    // shared lines; they need not cross the fold. Spreads measured across both pages must.
+    const byPage = (t: (typeof TEMPLATES)[number]) => t.slots.every((s) => s.page);
+    const spreads = TEMPLATES.filter((t) => t.scope === 'spread' && t.imageCount > 0 && t.id !== 'panorama' && !byPage(t));
     const book = book24();
     for (const t of spreads) {
       const W = book.settings.trimWidthMm;

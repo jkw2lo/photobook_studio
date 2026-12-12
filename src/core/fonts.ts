@@ -25,12 +25,15 @@ export const FONT_FAMILIES: FontFamilyDef[] = [
   { family: 'Raleway', pkg: 'raleway', weights: [300, 400, 500, 600, 700, 800, 900], italic: true, category: 'sans', note: 'Light and airy, minimalist' },
   { family: 'Work Sans', pkg: 'work-sans', weights: [300, 400, 500, 600, 700, 800, 900], italic: true, category: 'sans', note: 'Friendly, slightly wide' },
   { family: 'Oswald', pkg: 'oswald', weights: [200, 300, 400, 500, 600, 700], italic: false, category: 'sans', note: 'Condensed, newspaper and sports headlines' },
+  { family: 'IBM Plex Sans', pkg: 'ibm-plex-sans', weights: [300, 400, 500], italic: true, category: 'sans', note: 'Precise, technical, Japanese-book labels' },
   { family: 'Syne', pkg: 'syne', weights: [400, 500, 600, 700, 800], italic: false, category: 'sans', note: 'Wide, arty, contemporary editorial' },
   // Serif
   { family: 'Source Serif 4', pkg: 'source-serif-4', weights: [300, 400, 500, 600, 700, 800, 900], italic: true, category: 'serif', note: 'Calm, readable body text' },
   { family: 'Lora', pkg: 'lora', weights: [400, 500, 600, 700], italic: true, category: 'serif', note: 'Warm, storybook feel' },
   { family: 'EB Garamond', pkg: 'eb-garamond', weights: [400, 500, 600, 700, 800], italic: true, category: 'serif', note: 'Classic book typography' },
   { family: 'Cormorant Garamond', pkg: 'cormorant-garamond', weights: [300, 400, 500, 600, 700], italic: true, category: 'serif', note: 'Refined, high-contrast, wedding albums' },
+  { family: 'Spectral', pkg: 'spectral', weights: [300, 400, 500], italic: true, category: 'serif', note: 'Light, literary, photography monographs' },
+  { family: 'Shippori Mincho', pkg: 'shippori-mincho', weights: [400, 500], italic: false, category: 'serif', note: 'Japanese Mincho with fine Latin, quiet titles' },
   { family: 'Libre Baskerville', pkg: 'libre-baskerville', weights: [400, 500, 600, 700], italic: true, category: 'serif', note: 'Traditional, sturdy' },
   // Display
   { family: 'Playfair Display', pkg: 'playfair-display', weights: [400, 500, 600, 700, 800, 900], italic: true, category: 'display', note: 'Editorial titles' },

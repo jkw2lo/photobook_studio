@@ -1,3 +1,4 @@
+import { EDITION_TYPE_PACKS } from './editions';
 import type { BookDocument, BookStyle, Element, TextElement, TextRole, TextStyle, TextTone } from './model';
 import { nearestWeight } from './fonts';
 import { DEFAULT_ACCENT } from './accent';
@@ -175,6 +176,7 @@ export const TYPE_PACKS: TypePack[] = [
       label: s('Amatic SC', 700, 13, { uppercase: true, letterSpacingEm: 0.06 }),
     },
   },
+  ...EDITION_TYPE_PACKS,
 ];
 
 // Magazine packs: a display face with real presence, and small quiet labels to set it off.

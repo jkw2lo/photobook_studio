@@ -1,5 +1,6 @@
 import type { BookSettings, BookStyle, Rect, TextRole, TextTone } from './model';
 import { pageBleedRect, pageContentRect, spreadBleedRect, type PageSide } from './book';
+import { EDITION_LAYOUTS } from './editions';
 
 // Layout templates are data. Slot rectangles are fractions (0..1) of either the page's content box
 // (inside the style margins) or its bleed box. The style's gap is applied between neighbouring slots.
@@ -456,6 +457,8 @@ export const TEMPLATES: LayoutTemplate[] = [
   // ---- whole spread
   { id: 'panorama', name: 'Panorama across spread', scope: 'spread', imageCount: 1, slots: [img(0, 0, 1, 1, { box: 'bleed' })] },
   ...MAGAZINE_SPREADS.flatMap((t) => [t, turned(t)]),
+  // Editions (validated in the Design Lab; see src/core/editions.ts)
+  ...EDITION_LAYOUTS,
 ];
 
 export function template(id: string): LayoutTemplate | undefined {
