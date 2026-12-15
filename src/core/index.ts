@@ -9,6 +9,7 @@ export * from './geometry';
 export * from './templates';
 export * from './arrangements';
 export * from './curation';
+export * from './picks';
 export * from './layout';
 export * from './generator';
 export * from './commands';

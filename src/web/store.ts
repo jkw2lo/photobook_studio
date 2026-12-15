@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { CommandError, copyPhotoEdits, expandGroups, findSurface, pastePhotoEdits, reconcileCover, refreshContents, updateElement, type BookDocument, type DraftReport, type ImageElement, type PhotoAsset, type PhotoEdits, type Rect, type SavedPhoto } from '../core';
+import { CommandError, copyPhotoEdits, expandGroups, findSurface, pastePhotoEdits, pickPatch, reconcileCover, refreshContents, updateElement, type BookDocument, type DraftReport, type ImageElement, type PhotoAsset, type PhotoEdits, type PhotoPick, type Rect, type SavedPhoto } from '../core';
 import { api, ApiError, type ImportJob, type LinkedFolder } from './api';
 
 // Editor state. The document is immutable; every committed edit pushes the previous document onto
@@ -125,7 +125,9 @@ interface EditorState {
   setCanvasTool(tool: CanvasTool | null): void;
   setSwapSource(sel: Selection | null): void;
   refreshAssets(): Promise<void>;
-  patchAsset(assetId: string, patch: { rating?: number; favorite?: boolean; excluded?: boolean }): Promise<void>;
+  patchAsset(assetId: string, patch: { rating?: number; favorite?: boolean; excluded?: boolean; kept?: boolean }): Promise<void>;
+  /** Keep, exclude or clear photos (core/picks). Shown at once; saved in one go. */
+  setPicks(picks: Map<string, PhotoPick>): Promise<void>;
   /** Import a folder; `link` also keeps it in sync from now on. */
   startImport(folder: string, opts?: { link?: boolean }): Promise<void>;
   refreshLinks(): Promise<void>;
@@ -213,7 +215,7 @@ export const useEditor = create<EditorState>((set, get) => ({
         saveState: 'saved', lastSavedAt: Date.now(), currentSpread: doc.settings.product === 'poster' ? 0 : Math.min(1, doc.spreads.length - 1),
       });
       // A project with nothing on its pages yet starts with the guided setup.
-      if (doc.spreads.every((s) => !s.elements.length)) set({ setup: { mode: 'guided', step: assets.length ? 'kind' : 'photos' } });
+      if (doc.spreads.every((s) => !s.elements.length)) set({ setup: { mode: 'guided', step: assets.length ? 'choose' : 'photos' } });
       void get().refreshSaved();
       await get().refreshLinks();
       void get().syncLinks({ force: true });
@@ -387,6 +389,20 @@ export const useEditor = create<EditorState>((set, get) => ({
       const assets = s.assets.map((a) => (a.id === assetId ? updated : a));
       return { assets, assetMap: new Map(assets.map((a) => [a.id, a])) };
     });
+  },
+
+  async setPicks(picks) {
+    const { projectId } = get();
+    if (!projectId || !picks.size) return;
+    const show = (assets: PhotoAsset[]) => set({ assets, assetMap: new Map(assets.map((a) => [a.id, a])) });
+    const before = get().assets;
+    show(before.map((a) => (picks.has(a.id) ? { ...a, ...pickPatch(picks.get(a.id)!) } : a)));
+    try {
+      show(await api.setPicks(projectId, [...picks].map(([id, p]) => ({ id, ...pickPatch(p) }))));
+    } catch (e) {
+      show(before);
+      get().toast('error', `Couldn’t save your choice: ${e instanceof Error ? e.message : String(e)}`);
+    }
   },
 
   async startImport(folder, opts) {

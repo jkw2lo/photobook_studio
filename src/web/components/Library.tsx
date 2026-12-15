@@ -10,7 +10,7 @@ import { CleanupDialog } from './CleanupDialog';
 import { Modal } from './Modal';
 import { Shelf, tildePath } from './Shelf';
 
-type Filter = 'all' | 'unused' | 'favorites' | 'hidden' | 'issues' | 'saved' | `link:${string}`;
+type Filter = 'all' | 'unused' | 'favorites' | 'kept' | 'hidden' | 'issues' | 'saved' | `link:${string}`;
 
 export function Library() {
   const assets = useEditor((s) => s.assets);
@@ -49,12 +49,13 @@ export function Library() {
     if (f.startsWith('link:')) return fromLink.has(a.id);
     if (f === 'unused') return !usage.has(a.id) && !a.excluded;
     if (f === 'favorites') return a.favorite;
+    if (f === 'kept') return !!a.kept && !a.excluded;
     if (f === 'hidden') return a.excluded;
     return true;
   };
   const visible = ordered.filter((a) => matches(a, filter));
 
-  const counts = Object.fromEntries((['all', 'unused', 'favorites', 'hidden', 'issues'] as const).map((f) => [f, assets.filter((a) => matches(a, f)).length])) as Record<'all' | 'unused' | 'favorites' | 'hidden' | 'issues', number>;
+  const counts = Object.fromEntries((['all', 'unused', 'favorites', 'kept', 'hidden', 'issues'] as const).map((f) => [f, assets.filter((a) => matches(a, f)).length])) as Record<'all' | 'unused' | 'favorites' | 'kept' | 'hidden' | 'issues', number>;
 
   const running = job && (job.status === 'scanning' || job.status === 'running');
   // What "Remove" takes out: everything (copies included) for All or a folder, else what's shown.
@@ -99,9 +100,10 @@ export function Library() {
         </div>
       )}
       <div className="filters">
-        {(['all', 'unused', 'favorites', 'hidden', 'issues'] as const).map((f) => (
-          <button key={f} className={`chip ${filter === f ? 'chip-on' : ''}`} onClick={() => setFilter(f)}>
-            {f === 'favorites' ? '★' : f[0].toUpperCase() + f.slice(1)} <span className="chip-count">{counts[f]}</span>
+        {/* Kept shows once photos have been chosen (the setup's Choose step); Excluded is kept out of drafts. */}
+        {(['all', 'unused', 'favorites', 'kept', 'hidden', 'issues'] as const).filter((f) => f !== 'kept' || counts.kept || filter === 'kept').map((f) => (
+          <button key={f} className={`chip ${filter === f ? 'chip-on' : ''}`} title={f === 'kept' ? 'Photos you kept: drafts use only these' : f === 'hidden' ? 'Excluded from drafts, still in the library' : undefined} onClick={() => setFilter(f)}>
+            {f === 'favorites' ? '★' : f === 'hidden' ? 'Excluded' : f[0].toUpperCase() + f.slice(1)} <span className="chip-count">{counts[f]}</span>
           </button>
         ))}
         {(saved.length > 0 || filter === 'saved') && (
@@ -263,7 +265,7 @@ function PreviewPane({ usage }: { usage: Map<string, number> }) {
             </div>
             <div className="row preview-actions">
               <button className={`icon-btn ${asset.favorite ? 'on' : ''}`} title={asset.favorite ? 'Unfavourite' : 'Favourite: always included in drafts'} onClick={() => patch(asset.id, { favorite: !asset.favorite })}><Icon name="star" /></button>
-              <button className={`icon-btn ${asset.excluded ? 'on' : ''}`} title={asset.excluded ? 'Include in drafts' : 'Hide from drafts'} onClick={() => patch(asset.id, { excluded: !asset.excluded })}><Icon name={asset.excluded ? 'eye-off' : 'eye'} /></button>
+              <button className={`icon-btn ${asset.excluded ? 'on' : ''}`} title={asset.excluded ? 'Include in drafts' : 'Exclude from drafts'} onClick={() => patch(asset.id, { excluded: !asset.excluded })}><Icon name={asset.excluded ? 'eye-off' : 'eye'} /></button>
               <button className="icon-btn" disabled={used > 0} title={used > 0 ? 'On a page: take it off the page first' : 'Remove from this library (the original file stays)'} onClick={async () => {
                 const st = useEditor.getState();
                 const r = await st.removeAssets([asset.id]);
@@ -451,7 +453,7 @@ const Tile = memo(function Tile({ asset, used, similar, previewed }: { asset: Ph
         <button className={`icon-btn ${asset.favorite ? 'on' : ''}`} title={asset.favorite ? 'Unfavourite' : 'Favourite: always included in drafts'} onClick={() => patch(asset.id, { favorite: !asset.favorite })}>
           <Icon name="star" />
         </button>
-        <button className={`icon-btn ${asset.excluded ? 'on' : ''}`} title={asset.excluded ? 'Include in drafts' : 'Hide from drafts'} onClick={() => patch(asset.id, { excluded: !asset.excluded })}>
+        <button className={`icon-btn ${asset.excluded ? 'on' : ''}`} title={asset.excluded ? 'Include in drafts' : 'Exclude from drafts'} onClick={() => patch(asset.id, { excluded: !asset.excluded })}>
           <Icon name={asset.excluded ? 'eye-off' : 'eye'} />
         </button>
       </div>

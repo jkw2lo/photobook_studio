@@ -7,7 +7,7 @@ import { migrateDocument } from '../core';
 // SQLite catalog + project store. All writes are synchronous transactions, so a crash
 // mid-save leaves the previous committed state intact (WAL journaling).
 
-const DB_SCHEMA_VERSION = 4;
+const DB_SCHEMA_VERSION = 5;
 
 export interface AssetRow {
   id: string;
@@ -149,6 +149,13 @@ export class Store {
           );
         `);
         this.db.prepare(`INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', '4')`).run();
+      });
+    }
+    if (current < 5) {
+      // v5: photos kept when choosing (core/picks): once any are, drafts use only those.
+      this.tx(() => {
+        this.db.exec(`ALTER TABLE project_assets ADD COLUMN kept INTEGER NOT NULL DEFAULT 0`);
+        this.db.prepare(`INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', '5')`).run();
       });
     }
   }
@@ -379,10 +386,10 @@ export class Store {
       .run(projectId, assetId, new Date().toISOString());
   }
 
-  projectAssetRows(projectId: string): (AssetRow & { excluded: number })[] {
+  projectAssetRows(projectId: string): (AssetRow & { excluded: number; kept: number })[] {
     return this.db
-      .prepare(`SELECT a.*, pa.excluded FROM assets a JOIN project_assets pa ON pa.asset_id = a.id WHERE pa.project_id = ? ORDER BY a.captured_at, a.file_name`)
-      .all(projectId) as unknown as (AssetRow & { excluded: number })[];
+      .prepare(`SELECT a.*, pa.excluded, pa.kept FROM assets a JOIN project_assets pa ON pa.asset_id = a.id WHERE pa.project_id = ? ORDER BY a.captured_at, a.file_name`)
+      .all(projectId) as unknown as (AssetRow & { excluded: number; kept: number })[];
   }
 
   updateAssetUserFields(id: string, patch: { rating?: number; favorite?: boolean; tags?: string[] }) {
@@ -402,6 +409,18 @@ export class Store {
 
   setExcluded(projectId: string, assetId: string, excluded: boolean) {
     this.db.prepare(`UPDATE project_assets SET excluded = ? WHERE project_id = ? AND asset_id = ?`).run(excluded ? 1 : 0, projectId, assetId);
+  }
+
+  setKept(projectId: string, assetId: string, kept: boolean) {
+    this.db.prepare(`UPDATE project_assets SET kept = ? WHERE project_id = ? AND asset_id = ?`).run(kept ? 1 : 0, projectId, assetId);
+  }
+
+  /** Several photos' choices at once (kept, excluded or neither), in one transaction. */
+  setPicks(projectId: string, picks: { id: string; kept: boolean; excluded: boolean }[]) {
+    const st = this.db.prepare(`UPDATE project_assets SET kept = ?, excluded = ? WHERE project_id = ? AND asset_id = ?`);
+    this.tx(() => {
+      for (const p of picks) st.run(p.kept ? 1 : 0, p.excluded ? 1 : 0, projectId, p.id);
+    });
   }
 
   relocateAsset(id: string, newPath: string) {
@@ -472,7 +491,7 @@ export function projectDuplicates(rows: AssetRow[], inUse: Set<string>, isMissin
   return dupOf;
 }
 
-export function toPhotoAsset(r: AssetRow & { excluded?: number }, missing: boolean): PhotoAsset {
+export function toPhotoAsset(r: AssetRow & { excluded?: number; kept?: number }, missing: boolean): PhotoAsset {
   return {
     id: r.id,
     fileName: r.file_name,
@@ -490,6 +509,7 @@ export function toPhotoAsset(r: AssetRow & { excluded?: number }, missing: boole
     exactDuplicateOf: r.exact_duplicate_of,
     analysis: r.analysis ? (JSON.parse(r.analysis) as PhotoAnalysis) : null,
     excluded: !!r.excluded,
+    kept: !!r.kept,
     missing,
   };
 }

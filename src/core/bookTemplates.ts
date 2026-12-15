@@ -5,6 +5,7 @@ import type { BookDocument, BookTemplateOptions, Element, GenerationSettings, Ph
 import { evenPageCount, isPrintable, type PageSide } from './book';
 import { applyCoverTemplate, applyStylePreset } from './commands';
 import { dayKey } from './curation';
+import { draftablePhotos, isPicking } from './picks';
 import { COVER_TEMPLATES } from './cover';
 import { DECOR_KINDS, FOLIOS, decorateBook } from './decor';
 import { generateDraft, type DraftReport } from './generator';
@@ -177,7 +178,7 @@ export function currentOptions(doc: BookDocument): BookTemplateOptions {
 }
 
 /** Photos a draft can use. */
-const usablePhotos = (assets: PhotoAsset[]) => assets.filter((a) => !a.excluded && !a.missing && !a.exactDuplicateOf);
+const usablePhotos = draftablePhotos;
 
 /** Photos from at least two days make chapters, which the contents and chapter pages need. */
 export const hasChapters = (assets: PhotoAsset[]) => new Set(usablePhotos(assets).map(dayKey).filter(Boolean)).size >= 2;
@@ -186,6 +187,8 @@ const minPages = (doc: BookDocument) => evenPageCount(Math.max(binding(doc.setti
 
 /** `wanted` pages, or fewer when there are not enough photos to go round (never below the binding's minimum). */
 export function fitPageCount(doc: BookDocument, assets: PhotoAsset[], wanted: number, textPages = 0): number {
+  // With photos kept by hand, the length asked for stands: pages without a photo get an empty frame.
+  if (isPicking(assets)) return Math.max(minPages(doc), evenPageCount(wanted));
   const most = evenPageCount(usablePhotos(assets).length + textPages + 1);
   return Math.max(minPages(doc), Math.min(evenPageCount(wanted), most));
 }

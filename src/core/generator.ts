@@ -8,6 +8,7 @@ import {
 import { COUNTED } from './templates';
 import { chooseTemplate, coverDpi, keepSubjectOutOfGutter, layoutPage, pageOfElement, placeSubjectOffSpine, templateOrThrow } from './layout';
 import { STORY_TEMPLATES, bookPreset, planPages, type PageKind } from './mix';
+import { isPicking, isUsable } from './picks';
 import { mulberry32, newId, type Rng } from './random';
 import { stylePreset, styleFromPreset, type StylePreset } from './styles';
 import { clamp } from './units';
@@ -86,7 +87,11 @@ export function generateDraft(doc: BookDocument, assets: PhotoAsset[], settings:
   const lockedAssetIds = new Set<string>();
   for (const s of locked.values()) for (const el of s.elements) if (el.type === 'image' && el.assetId) lockedAssetIds.add(el.assetId);
 
-  const { pool, reps, alternates, scores, excluded, missing, exactDuplicates } = curatePool(assets, lockedAssetIds);
+  const { pool, reps, alternates, scores, excluded, missing, exactDuplicates, picking } = curatePool(assets, lockedAssetIds);
+  if (picking) {
+    const left = assets.filter((a) => isUsable(a) && !a.kept).length;
+    notes.push(`Drafted from the ${pool.length + lockedAssetIds.size} photos you kept${left ? `; ${left} not chosen stay in the library` : ''}.`);
+  }
   const score = (a: PhotoAsset) => scores.get(a.id)!.total;
   const nearDuplicatesSet = alternates.length;
 
@@ -162,6 +167,8 @@ export function generateDraft(doc: BookDocument, assets: PhotoAsset[], settings:
     notes.push(`${favorites.length} favourites exceed what ${pageSlotsTotal} pages can hold; some could not be placed.`);
   }
   budget = Math.max(budget, Math.min(favorites.length, pageSlots * preset.maxPerPage + (titleWanted ? 1 : 0)));
+  // Kept photos are all used when the pages can hold them; past that, the draft chooses.
+  if (picking) budget = Math.max(budget, Math.min(candidates.length, pageSlots * preset.maxPerPage + (titleWanted ? 1 : 0)));
   const selected = selectWithCoverage(candidates, budget, scores);
 
   // ---- 5. sequence
@@ -263,7 +270,10 @@ export function generateDraft(doc: BookDocument, assets: PhotoAsset[], settings:
   const dividerPages = counts.filter((c, i) => c === 0 && !plans.get(i)?.covered).length;
   const fillerPages = dividerPages - openerPages;
   const blankFillers = settings.fillers === 'blank';
-  if (fillerPages && blankFillers) notes.push(`Not enough photos for every page: ${fillerPages} page${fillerPages > 1 ? 's are' : ' is'} blank. Add photos or use fewer pages.`);
+  // Fewer kept photos than pages: those pages get an empty frame to drop a photo into.
+  const frameFillers = picking && settings.fillers !== 'text';
+  if (fillerPages && frameFillers) notes.push(`Fewer kept photos than pages: ${fillerPages} page${fillerPages > 1 ? 's have' : ' has'} an empty frame for a photo of your choice.`);
+  else if (fillerPages && blankFillers) notes.push(`Not enough photos for every page: ${fillerPages} page${fillerPages > 1 ? 's are' : ' is'} blank. Add photos or use fewer pages.`);
   else if (fillerPages) notes.push(`Not enough photos for every page: added ${fillerPages} chapter/title page${fillerPages > 1 ? 's' : ''}.`);
 
   const now = new Date().toISOString();
@@ -336,6 +346,13 @@ export function generateDraft(doc: BookDocument, assets: PhotoAsset[], settings:
         if (plan?.covered) continue;
         const photos = plan?.photos ?? flow.slice(cursor, cursor + c);
         cursor += c;
+        if (c === 0 && !opener && frameFillers) {
+          const t = templateOrThrow('single-margin');
+          elements.push(...layoutPage(base, t, side, [], {}));
+          layout[side] = t.id;
+          prevTemplate = t.id;
+          continue;
+        }
         if (c === 0 && !opener && blankFillers) continue;
         if (c === 0) {
           const next = flow[cursor];
@@ -474,16 +491,20 @@ export interface CuratedPool {
   excluded: number;
   missing: number;
   exactDuplicates: number;
+  /** Photos were kept by hand, so the pool is only those. */
+  picking: boolean;
 }
 
 /** Shared curation for books and posters: filter, score, and collapse bursts to their best frame. */
 export function curatePool(assets: PhotoAsset[], skip: Set<string> = new Set()): CuratedPool {
   const byId = new Map(assets.map((a) => [a.id, a]));
   const excluded = assets.filter((a) => a.excluded).length;
+  // Photos were chosen: only the kept ones, each one wanted, so look-alikes are not set aside.
+  const picking = isPicking(assets);
   const missing = assets.filter((a) => a.missing && !a.excluded).length;
   let exactDuplicates = 0;
   const pool = assets.filter((a) => {
-    if (a.excluded || a.missing || skip.has(a.id)) return false;
+    if (a.excluded || a.missing || skip.has(a.id) || (picking && !a.kept)) return false;
     const original = a.exactDuplicateOf ? byId.get(a.exactDuplicateOf) : undefined;
     if (original && !original.excluded) {
       exactDuplicates++;
@@ -494,7 +515,7 @@ export function curatePool(assets: PhotoAsset[], skip: Set<string> = new Set()):
   const scores = scorePhotos(pool);
   const score = (a: PhotoAsset) => scores.get(a.id)!.total;
   const groups = new Map<string, PhotoAsset[]>();
-  const groupOf = groupSimilar(pool);
+  const groupOf = picking ? new Map(pool.map((a) => [a.id, a.id])) : groupSimilar(pool);
   for (const a of pool) {
     const g = groupOf.get(a.id)!;
     groups.set(g, [...(groups.get(g) ?? []), a]);
@@ -506,7 +527,7 @@ export function curatePool(assets: PhotoAsset[], skip: Set<string> = new Set()):
     members.forEach((m, i) => (i === 0 || m.favorite ? reps : alternates).push(m));
   }
   alternates.sort((a, b) => score(b) - score(a));
-  return { pool, reps, alternates, scores, excluded, missing, exactDuplicates };
+  return { pool, reps, alternates, scores, excluded, missing, exactDuplicates, picking };
 }
 
 /** A panorama is only used when it prints sharp enough and its subject can be kept out of the fold. */

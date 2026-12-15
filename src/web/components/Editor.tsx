@@ -93,7 +93,7 @@ export function Editor({ projectId }: { projectId: string }) {
                   ? poster ? 'Let the app build a collage from your best photos, then refine it — or drag photos onto the sheet yourself.' : 'Let the app draft a complete book, then refine it — or drag photos onto the pages yourself.'
                   : 'Use Import in the library. Photos never leave this computer.'}
               </p>
-              <button className="btn btn-primary" onClick={() => useEditor.setState({ setup: { mode: 'guided', step: assetsCount ? 'kind' : 'photos' } })}>
+              <button className="btn btn-primary" onClick={() => useEditor.setState({ setup: { mode: 'guided', step: assetsCount ? 'choose' : 'photos' } })}>
                 <Icon name="sparkle" /> Guided setup
               </button>
               {assetsCount > 0 && (

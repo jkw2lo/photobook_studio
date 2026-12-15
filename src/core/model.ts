@@ -630,6 +630,8 @@ export interface PhotoAsset {
   analysis: PhotoAnalysis | null;
   /** Per-project: user excluded this photo from automatic drafts. */
   excluded: boolean;
+  /** Per-project: user kept this photo when choosing. Once any are kept, drafts use only those (core/picks). */
+  kept?: boolean;
   /** Original file could not be found at its recorded path. */
   missing: boolean;
 }

@@ -173,12 +173,25 @@ export function createApp(dataDir: string, opts: { staticDir?: string; devWebUrl
   };
 
   app.patch('/api/projects/:id/assets/:assetId', wrap((req, res) => {
-    const { rating, favorite, tags, excluded } = req.body ?? {};
+    const { rating, favorite, tags, excluded, kept } = req.body ?? {};
     store.updateAssetUserFields(P(req).assetId, { rating, favorite, tags });
     if (excluded !== undefined) store.setExcluded(P(req).id, P(req).assetId, !!excluded);
+    if (kept !== undefined) store.setKept(P(req).id, P(req).assetId, !!kept);
     const asset = projectAssets(P(req).id).find((a) => a.id === P(req).assetId);
     if (!asset) throw new HttpError(404, 'Photo not in project');
     res.json(asset);
+  }));
+
+  /** Choices for many photos at once: `picks` is [{ id, kept, excluded }]. Answers with the whole library. */
+  app.post('/api/projects/:id/assets/picks', wrap((req, res) => {
+    requireProject(P(req).id);
+    const raw = Array.isArray(req.body?.picks) ? (req.body.picks as unknown[]) : [];
+    const picks = raw.flatMap((p) => {
+      const x = p as { id?: unknown; kept?: unknown; excluded?: unknown };
+      return typeof x?.id === 'string' ? [{ id: x.id, kept: !!x.kept, excluded: !!x.excluded && !x.kept }] : [];
+    });
+    store.setPicks(P(req).id, picks);
+    res.json(projectAssets(P(req).id));
   }));
 
   /**

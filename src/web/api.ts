@@ -161,8 +161,11 @@ export const api = {
   revisions: (id: string) => call<{ revision: number; savedAt: string; bytes: number }[]>('GET', `/api/projects/${id}/revisions`),
   revision: (id: string, rev: number) => call<{ doc: BookDocument }>('GET', `/api/projects/${id}/revisions/${rev}`),
   assets: (id: string) => call<PhotoAsset[]>('GET', `/api/projects/${id}/assets`),
-  patchAsset: (projectId: string, assetId: string, patch: { rating?: number; favorite?: boolean; excluded?: boolean }) =>
+  patchAsset: (projectId: string, assetId: string, patch: { rating?: number; favorite?: boolean; excluded?: boolean; kept?: boolean }) =>
     call<PhotoAsset>('PATCH', `/api/projects/${projectId}/assets/${assetId}`, patch),
+  /** Keep, exclude or clear many photos at once; returns the whole library. */
+  setPicks: (projectId: string, picks: { id: string; kept: boolean; excluded: boolean }[]) =>
+    call<PhotoAsset[]>('POST', `/api/projects/${projectId}/assets/picks`, { picks }),
   startImport: (projectId: string, folder: string) => call<ImportJob>('POST', `/api/projects/${projectId}/import`, { folder }),
   job: (id: string) => call<ImportJob>('GET', `/api/jobs/${id}`),
   listFolder: (path?: string) => call<FolderListing>('GET', `/api/fs${path ? `?path=${encodeURIComponent(path)}` : ''}`),

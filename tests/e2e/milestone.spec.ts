@@ -14,7 +14,7 @@ test('import, draft, edit, reopen and export a book', async ({ page }) => {
   // A new book opens in the guided setup. Photos first.
   const setup = page.locator('.setup');
   const next = (label: string) => setup.getByRole('button', { name: `Next: ${label}` }).click();
-  await expect(setup.getByRole('button', { name: 'Next: Book' })).toBeDisabled();
+  await expect(setup.getByRole('button', { name: 'Next: Choose' })).toBeDisabled();
   await setup.getByRole('button', { name: 'Add photos' }).click();
   const path = page.getByLabel('Folder path');
   // It opens on your home folder; typing before that has loaded would be overwritten.
@@ -26,6 +26,27 @@ test('import, draft, edit, reopen and export a book', async ({ page }) => {
   await page.getByRole('button', { name: 'Import this folder' }).click();
   await expect(page.getByText(/Imported 20 photos.*1 exact duplicate skipped/)).toBeVisible({ timeout: 60_000 });
   await expect(page.locator('.library .tile')).toHaveCount(20);
+
+  // Choosing photos: similar shots grouped with the best marked; one click keeps, two exclude.
+  await next('Choose');
+  await setup.getByRole('radio', { name: /Choose them now/ }).click();
+  await expect(setup.locator('.pick-set')).toHaveCount(1);
+  await expect(setup.locator('.pick-set .pick-best')).toHaveCount(1);
+  await setup.getByRole('button', { name: /Keep the best of each set/ }).click();
+  await expect(setup.locator('.pick-count')).toContainText('18 kept');
+  await expect(setup.locator('.pick-count')).toContainText('2 excluded');
+  const first = setup.locator('.pick-tile').first();
+  await first.click();
+  await expect(first).toHaveClass(/pick-exclude/);
+  await first.click();
+  await expect(first).toHaveClass(/pick-none/);
+  await first.click();
+  await expect(first).toHaveClass(/pick-keep/);
+  // One set at a time, from the keyboard: A keeps all of it.
+  await setup.getByRole('tab', { name: /Similar shots/ }).click();
+  await page.keyboard.press('a');
+  await expect(setup.locator('.pick-count')).toContainText('20 kept');
+  await expect(page.locator('.library .chip', { hasText: 'Kept' })).toContainText('20');
 
   // A short questionnaire: each answer shows in a preview of the whole book.
   await next('Book');
@@ -126,8 +147,8 @@ test('templates: preview, apply, take out text pages, switch and remove', async 
   }
   await page.goto(`/#/book/${doc.id}`);
   const setup = page.locator('.setup');
-  // With photos already in, setup starts at the first question; it can be skipped.
-  await expect(setup).toContainText('What is this book?');
+  // With photos already in, setup starts at choosing them; it can be skipped.
+  await expect(setup).toContainText('Which photos go in?');
   await setup.getByRole('button', { name: /Skip/ }).click();
   await page.getByRole('button', { name: 'Generate first draft' }).click();
   await page.locator('.inspector .binder-tabs').getByRole('tab', { name: 'Templates' }).click();
@@ -181,6 +202,8 @@ test('build your own template: pick features, save it, use it in another book', 
   const setup = page.locator('.setup');
   // From the first question to the designs, with the whole library shown (saved templates, build your own).
   const toTemplates = async () => {
+    // A book with photos opens on choosing them; skip past that and the first question.
+    await setup.getByRole('button', { name: 'Next: Book' }).click();
     await setup.getByRole('button', { name: 'Next: Design' }).click();
     await setup.getByRole('button', { name: /See all \d+ designs/ }).click();
   };
@@ -204,7 +227,7 @@ test('build your own template: pick features, save it, use it in another book', 
 
   // Another book can start from it…
   await page.goto(`/#/book/${await make('E2E Mix 2')}`);
-  await expect(page.locator('.setup')).toContainText('What is this book?');
+  await expect(page.locator('.setup')).toContainText('Which photos go in?');
   await toTemplates();
   await setup.locator('.choice', { hasText: 'E2E favourite' }).click();
   await expect(setup.locator('.book-pages')).toContainText('Tell the story of this photo');
@@ -233,6 +256,7 @@ test('make a collage poster: import, auto collage, switch style, export', async 
 
   // The guided setup previews designs with these photos; afterwards the collage controls sit in the
   // side panel, beside the result.
+  await page.getByRole('button', { name: 'Next: Choose' }).click();
   await page.getByRole('button', { name: 'Next: Design' }).click();
   await expect(page.locator('.setup .choice', { hasText: 'Mosaic' }).first()).toHaveClass(/on/);
   await page.getByRole('button', { name: 'Finish now' }).click();

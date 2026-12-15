@@ -1,7 +1,7 @@
 import { useDeferredValue, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   BOOK_KINDS, BOOK_TEMPLATES, BOOK_THEMES, COVER_TEMPLATES, EDITION_FEELS, EDITION_TEMPLATES, MIX_STYLE, OWN_TEMPLATE, POSTER_TEMPLATES, TEMPLATE_CATEGORIES, WORD_CHOICES, applyBookTemplate, applyPosterTemplate, binding, bookTemplate, bookTheme, editionCovers, editionPalettes,
-  changeTheme, curatePool, currentOptions, evenPageCount, generatePoster, hasChapters, mixFromStyle, setSurfaceBackground, setTitle, suggestPageCount, templateOptions, textPages, wordOptions,
+  changeTheme, curatePool, currentOptions, draftablePhotos, evenPageCount, generatePoster, hasChapters, mixFromStyle, setSurfaceBackground, setTitle, suggestPageCount, templateOptions, textPages, wordOptions,
   type BookDocument, type BookTemplateOptions, type CollageSettings, type PhotoAsset, type SavedTemplate,
 } from '../../core';
 import { api, thumbUrl } from '../api';
@@ -11,6 +11,7 @@ import { CAPTION_CHOICES, CoverOptions, decorLabel } from './BookTemplates';
 import { Builder, Check, TextPageChecks } from './Builder';
 import { FolderPicker } from './FolderPicker';
 import { Icon } from './Icon';
+import { PhotoPicker } from './PhotoPicker';
 import { initialCollageSettings } from './PosterUI';
 
 // Guided setup for a new project (photos → book → design → colour → writing → cover → length), and the same thing
@@ -48,6 +49,7 @@ function Shell({ steps, step, onStep, ready, finish, finishLabel, options, previ
   const i = Math.max(0, steps.findIndex((s) => s.id === step));
   const last = i === steps.length - 1;
   const photos = step === 'photos';
+  const wide = step === 'choose';
   useEffect(() => {
     if (guided) return;
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close();
@@ -65,31 +67,29 @@ function Shell({ steps, step, onStep, ready, finish, finishLabel, options, previ
         <ol className="setup-steps">
           {steps.map((s, k) => (
             <li key={s.id}>
-              <button className={`${k === i ? 'on' : ''} ${k < i ? 'done' : ''}`} aria-current={k === i ? 'step' : undefined} disabled={!ready && k > 0} onClick={() => onStep(s.id)}>
-                <span className="setup-num">{guided && k < i ? <Icon name="check" size={11} /> : k + 1}</span> {s.label}
+              <button className={`${k === i ? 'on' : ''} ${k < i ? 'done' : ''}`} aria-current={k === i ? 'step' : undefined} title={s.label} aria-label={`${k + 1}. ${s.label}`} disabled={!ready && k > 0} onClick={() => onStep(s.id)}>
+                <span className="setup-num">{guided && k < i ? <Icon name="check" size={11} /> : k + 1}</span> <span className="setup-label">{s.label}</span>
               </button>
             </li>
           ))}
         </ol>
-        <button className={guided ? 'link small' : 'icon-btn'} onClick={close} aria-label={guided ? undefined : 'Close'}>{guided ? 'Skip — I’ll do it myself' : <Icon name="x" />}</button>
+        {/* Moving on sits with the steps it moves between. */}
+        <div className="setup-nav">
+          <button className="btn" disabled={i === 0} onClick={() => onStep(steps[i - 1].id)}><Icon name="left" size={13} /> Back</button>
+          {!last && <button className={`btn ${guided ? 'btn-primary' : ''}`} disabled={!ready} onClick={() => onStep(steps[i + 1].id)}>Next: {steps[i + 1].label} <Icon name="right" size={13} /></button>}
+          {(last || !(photos || wide)) && <button className={`btn ${last || !guided ? 'btn-primary' : ''}`} disabled={!ready} onClick={finish}>{last || !guided ? finishLabel : 'Finish now'}</button>}
+          <button className={guided ? 'link small' : 'icon-btn'} onClick={close} aria-label={guided ? undefined : 'Close'} title={guided ? 'Skip the questions and set it up yourself' : undefined}>{guided ? 'Skip' : <Icon name="x" />}</button>
+        </div>
       </div>
-      <div className={`setup-body ${photos ? 'setup-body-single' : ''}`}>
+      <div className={`setup-body ${photos ? 'setup-body-single' : ''} ${wide ? 'setup-body-wide' : ''}`}>
         <div className="setup-options" key={step}>
           <div>
             <h3>{steps[i].heading}</h3>
-            <p className="muted">{steps[i].hint}</p>
+            <p className="muted">{steps[i].hint}{guided ? '' : ' Replaces unlocked pages; ⌘Z brings them back.'}</p>
           </div>
           {options}
         </div>
-        {!photos && <div className="setup-preview">{preview}</div>}
-      </div>
-      <div className="setup-foot">
-        <button className="btn" disabled={i === 0} onClick={() => onStep(steps[i - 1].id)}><Icon name="left" size={13} /> Back</button>
-        <span className="muted small">{guided ? `Step ${i + 1} of ${steps.length}` : 'Replaces unlocked pages. ⌘Z brings them back.'}</span>
-        <div className="row">
-          {!last && <button className={`btn ${guided ? 'btn-primary' : ''}`} disabled={!ready} onClick={() => onStep(steps[i + 1].id)}>Next: {steps[i + 1].label} <Icon name="right" size={13} /></button>}
-          {(last || !photos) && <button className={`btn ${last || !guided ? 'btn-primary' : ''}`} disabled={!ready} onClick={finish}>{last || !guided ? finishLabel : 'Finish now'}</button>}
-        </div>
+        {!photos && !wide && <div className="setup-preview">{preview}</div>}
       </div>
     </div>
   );
@@ -109,7 +109,7 @@ function PhotosStep({ what }: { what: string }) {
         {usable.length > 0 && <strong>{usable.length} photo{usable.length === 1 ? '' : 's'} ready</strong>}
         <button className={`btn ${usable.length ? '' : 'btn-primary'}`} disabled={!!running} onClick={() => setPicking(true)}><Icon name="plus" /> {usable.length ? 'Add more photos' : 'Add photos'}</button>
         {running && <span className="muted small">{job.status === 'scanning' ? 'Looking through the folder…' : `Reading ${job.processed} of ${job.total}`}</span>}
-        <span className="muted small">{usable.length ? 'In the library on the left, hide the ones you don’t want and star the ones that must be in.' : 'Pick a folder. Your photos stay where they are and never leave this computer.'}</span>
+        <span className="muted small">{usable.length ? 'Next, choose which of them go in, or use them all.' : 'Pick a folder. Your photos stay where they are and never leave this computer.'}</span>
       </div>
       {usable.length > 0 && (
         <div className="setup-thumbs">
@@ -148,6 +148,7 @@ function Choice({ on, onClick, name, description, badge, children }: { on: boole
 // book on the right following along. Designed in the Design Lab first (design-lab/setup.html).
 const BOOK_STEPS: Step[] = [
   { id: 'photos', label: 'Photos', heading: 'Start with your photos', hint: 'The book is designed around them, so the next steps show you the real thing.' },
+  { id: 'choose', label: 'Choose', heading: 'Which photos go in?', hint: 'Use them all, or keep the ones you want. Similar shots are grouped, with the best of each marked.' },
   { id: 'kind', label: 'Book', heading: 'What is this book?', hint: 'This only decides which designs are suggested first.' },
   { id: 'feel', label: 'Design', heading: 'How should it feel?', hint: 'Each design is shown with your photos. You can change anything later.' },
   { id: 'colour', label: 'Colour', heading: 'Choose a colour', hint: 'Every option keeps the design’s character.' },
@@ -161,7 +162,7 @@ const OLD_STEPS: Record<string, string> = { style: 'kind', template: 'feel', the
 
 /** A spread-out handful of photos: enough to show a design, quick to draft. */
 function sample(assets: PhotoAsset[], n: number): PhotoAsset[] {
-  const usable = assets.filter(isUsable);
+  const usable = draftablePhotos(assets);
   return usable.length <= n ? usable : Array.from({ length: n }, (_, i) => usable[Math.floor((i * usable.length) / n)]);
 }
 
@@ -195,7 +196,7 @@ function BookSetup() {
   const assetMap = useEditor((s) => s.assetMap);
   const setup = useEditor((s) => s.setup)!;
   const guided = setup.mode === 'guided';
-  const steps = guided ? BOOK_STEPS : BOOK_STEPS.filter((s) => s.id !== 'photos' && s.id !== 'kind');
+  const steps = guided ? BOOK_STEPS : BOOK_STEPS.filter((s) => s.id !== 'photos' && s.id !== 'choose' && s.id !== 'kind');
   const asked = OLD_STEPS[setup.step] ?? setup.step;
   const step = steps.some((s) => s.id === asked) ? asked : steps[0].id;
   const goTo = (id: string) => useEditor.setState({ setup: { ...setup, step: id } });
@@ -217,7 +218,7 @@ function BookSetup() {
   const o = choice.options;
   const name = o.name ?? t.name;
   const set = (patch: Partial<BookTemplateOptions>) => setChoice((c) => ({ ...c, options: { ...c.options, ...patch } }));
-  const usable = useMemo(() => assets.filter(isUsable).length, [assets]);
+  const usable = useMemo(() => draftablePhotos(assets).length, [assets]);
   const chapters = useMemo(() => hasChapters(assets), [assets]);
   const ready = usable > 0;
 
@@ -330,6 +331,7 @@ function BookSetup() {
   const options = (
     <>
       {step === 'photos' && <PhotosStep what="book" />}
+      {step === 'choose' && <PhotoPicker what="book" />}
 
       {step === 'kind' && (
         <div className="choices choices-two">
@@ -538,6 +540,7 @@ function BookSetup() {
 
 const POSTER_STEPS: Step[] = [
   { id: 'photos', label: 'Photos', heading: 'Start with your photos', hint: 'The poster is designed around them, so the next steps show you the real thing.' },
+  { id: 'choose', label: 'Choose', heading: 'Which photos go in?', hint: 'Use them all, or keep the ones you want. Similar shots are grouped, with the best of each marked.' },
   { id: 'style', label: 'Design', heading: 'Pick a design', hint: 'A plain collage, or a finished template. Each is shown with your photos.' },
   { id: 'words', label: 'Words', heading: 'Title and background', hint: 'Templates put the title on the poster for you.' },
 ];
@@ -590,6 +593,7 @@ function PosterSetup() {
   const options = (
     <>
       {step === 'photos' && <PhotosStep what="poster" />}
+      {step === 'choose' && <PhotoPicker what="poster" />}
       {step === 'style' && ['Plain collage', 'Templates'].map((group) => (
         <div key={group} className="stack">
           <div className="section-title">{group}</div>
