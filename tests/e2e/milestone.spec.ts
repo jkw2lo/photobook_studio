@@ -14,7 +14,7 @@ test('import, draft, edit, reopen and export a book', async ({ page }) => {
   // A new book opens in the guided setup. Photos first.
   const setup = page.locator('.setup');
   const next = (label: string) => setup.getByRole('button', { name: `Next: ${label}` }).click();
-  await expect(setup.getByRole('button', { name: 'Next: Style' })).toBeDisabled();
+  await expect(setup.getByRole('button', { name: 'Next: Book' })).toBeDisabled();
   await setup.getByRole('button', { name: 'Add photos' }).click();
   const path = page.getByLabel('Folder path');
   // It opens on your home folder; typing before that has loaded would be overwritten.
@@ -27,21 +27,31 @@ test('import, draft, edit, reopen and export a book', async ({ page }) => {
   await expect(page.getByText(/Imported 20 photos.*1 exact duplicate skipped/)).toBeVisible({ timeout: 60_000 });
   await expect(page.locator('.library .tile')).toHaveCount(20);
 
-  // Style, template, theme, words: each choice shows in a preview of the whole book.
-  await next('Style');
-  await expect(setup.locator('.choice')).toHaveCount(6);
-  await next('Template');
+  // A short questionnaire: each answer shows in a preview of the whole book.
+  await next('Book');
+  await expect(setup.locator('.choice')).toHaveCount(4);
+  await setup.locator('.choice', { hasText: 'A trip' }).click();
+  // The editions come first, the two that suit a trip marked; the rest of the library is a click away.
+  await expect(setup).toContainText('How should it feel?');
+  await expect(setup.locator('.choice', { hasText: 'Suggested for a trip' })).toHaveCount(2);
+  await setup.getByRole('button', { name: /See all \d+ designs/ }).click();
   await setup.locator('.choice', { hasText: 'Film roll' }).click();
   await expect(setup.locator('.setup-preview-head')).toContainText('Film roll');
   await setup.locator('.choice', { hasText: 'Just photos' }).click();
-  await next('Theme');
+  await next('Colour');
+  await setup.getByRole('button', { name: /More colours/ }).click();
   await setup.locator('.choice', { hasText: 'Navy & gold' }).click();
   await expect(setup.locator('.book-pages .page').nth(1)).toHaveCSS('background-color', 'rgb(22, 35, 61)');
-  await next('Words');
+  await next('Writing');
   await setup.locator('.choice', { hasText: 'Tell the story' }).click();
   await expect(setup.locator('.setup-preview-head')).toContainText('text pages');
   await setup.locator('.choice', { hasText: 'Photos only' }).click();
   await expect(setup.locator('.setup-preview-head')).not.toContainText('text pages');
+  await next('Cover');
+  await next('Length');
+  await next('Review');
+  await expect(setup.locator('.setup-summary')).toContainText('Just photos');
+  await expect(setup.locator('.setup-summary')).toContainText('Navy & gold');
   await setup.getByRole('button', { name: 'Create my book' }).click();
   await expect(setup).toHaveCount(0);
 
@@ -116,16 +126,17 @@ test('templates: preview, apply, take out text pages, switch and remove', async 
   }
   await page.goto(`/#/book/${doc.id}`);
   const setup = page.locator('.setup');
-  // With photos already in, setup starts at the style; it can be skipped.
-  await expect(setup).toContainText('How should photos be arranged?');
+  // With photos already in, setup starts at the first question; it can be skipped.
+  await expect(setup).toContainText('What is this book?');
   await setup.getByRole('button', { name: /Skip/ }).click();
   await page.getByRole('button', { name: 'Generate first draft' }).click();
   await page.locator('.inspector .binder-tabs').getByRole('tab', { name: 'Templates' }).click();
   await page.getByRole('button', { name: 'Browse templates' }).click();
+  await setup.getByRole('button', { name: /See all \d+ designs/ }).click();
   await setup.locator('.choice', { hasText: 'Travel journal' }).click();
-  await setup.getByRole('button', { name: /Words/ }).first().click();
+  await setup.getByRole('button', { name: /Writing/ }).first().click();
   await setup.locator('.choice', { hasText: 'Tell the story' }).click();
-  await setup.getByRole('button', { name: 'Use this template' }).click();
+  await setup.getByRole('button', { name: 'Use this design' }).click();
 
   const list = page.locator('.inspector .text-page');
   await expect(list.filter({ hasText: 'Contents' })).toHaveCount(1);
@@ -138,7 +149,7 @@ test('templates: preview, apply, take out text pages, switch and remove', async 
   // Another template brings none of them back, and a theme changes in place.
   await page.locator('.inspector').getByRole('button', { name: 'Change…' }).click();
   await setup.locator('.choice', { hasText: 'Film roll' }).click();
-  await setup.getByRole('button', { name: 'Use this template' }).click();
+  await setup.getByRole('button', { name: 'Use this design' }).click();
   await expect(page.locator('.current-template')).toContainText('Film roll');
   await expect(list).toHaveCount(0);
   await page.locator('.inspector').getByRole('button', { name: 'Forest' }).click();
@@ -168,7 +179,11 @@ test('build your own template: pick features, save it, use it in another book', 
   };
   await page.goto(`/#/book/${await make('E2E Mix')}`);
   const setup = page.locator('.setup');
-  const toTemplates = () => setup.getByRole('button', { name: 'Next: Template' }).click();
+  // From the first question to the designs, with the whole library shown (saved templates, build your own).
+  const toTemplates = async () => {
+    await setup.getByRole('button', { name: 'Next: Design' }).click();
+    await setup.getByRole('button', { name: /See all \d+ designs/ }).click();
+  };
   await toTemplates();
   await setup.getByRole('button', { name: /Build your own/ }).click();
   // Full-page photos and nothing else, with long writing: every page is one or the other.
@@ -189,7 +204,7 @@ test('build your own template: pick features, save it, use it in another book', 
 
   // Another book can start from it…
   await page.goto(`/#/book/${await make('E2E Mix 2')}`);
-  await expect(page.locator('.setup')).toContainText('How should photos be arranged?');
+  await expect(page.locator('.setup')).toContainText('What is this book?');
   await toTemplates();
   await setup.locator('.choice', { hasText: 'E2E favourite' }).click();
   await expect(setup.locator('.book-pages')).toContainText('Tell the story of this photo');

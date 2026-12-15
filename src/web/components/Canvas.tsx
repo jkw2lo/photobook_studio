@@ -899,7 +899,16 @@ export function Canvas() {
           </button>
         )}
         <div className="canvas-spread">
-          <SpreadView settings={doc.settings} style={doc.style} spreadCount={spreadCount} index={index} surface={shown} scale={scale} assets={assets} grade={compare === 'book' ? undefined : doc.grade} hiddenElementId={editingText}>
+          {g.kind === 'spread' && (
+            <div className="page-sides" style={{ width: totalW }} aria-hidden>
+              {g.panels.map((p) => (
+                <span key={p.id} className={p.printable ? '' : 'unprinted'} style={{ left: (p.id === 'left' ? b : p.x + b) * scale, width: p.w * scale }}>
+                  {p.id === 'left' ? 'Left page' : 'Right page'}{p.printable ? '' : ' · inside cover'}
+                </span>
+              ))}
+            </div>
+          )}
+          <SpreadView settings={doc.settings} style={doc.style} spreadCount={spreadCount} index={index} surface={shown} scale={scale} assets={assets} grade={compare === 'book' ? undefined : doc.grade} hiddenElementId={editingText} coverNotes>
             <Pasteboard pad={pad} />
             {showGuides && <Guides g={g} scale={scale} />}
             {(showGuides || guideDrag) && (

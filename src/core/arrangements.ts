@@ -20,6 +20,12 @@ export interface Arrangement {
   pages: string[];
   /** Layout of the title page. */
   title: string;
+  /**
+   * Open the book on a title spread instead: page 1 (always a right-hand page, facing the unprinted
+   * inside cover) becomes a half-title, and the title spread with its photo fills pages 2–3.
+   * Books too short for it, or with pages 2–3 locked, open on `title` as usual.
+   */
+  opening?: { halfTitle: string; titleSpread: string };
   /** Share of spreads given to a single panorama. */
   panoramas: number;
   /** Designs (by their first layout) used only when the rhythm calls for them: pauses and openers that lose their point if repeated. */

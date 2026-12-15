@@ -47,3 +47,4 @@ export * from './photoEdits';
 export * from './areas';
 export * from './fill';
 export * from './guides';
+export * from './editions';

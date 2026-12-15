@@ -1,6 +1,7 @@
-import { memo, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import { chronological, groupSimilar, type BookDocument, type ImageElement, type PhotoAsset, type SavedPhoto } from '../../core';
 import { api, savedFileUrl, savedThumbUrl, thumbUrl, type LinkedFolder } from '../api';
+import { setLibraryPrefs, tileColumns, useLibraryPrefs } from '../libraryPrefs';
 import { useEditor } from '../store';
 import { ASSET_MIME, SAVED_MIME } from './Canvas';
 import { FolderPicker } from './FolderPicker';
@@ -142,7 +143,10 @@ export function Library() {
       )}
       {assets.length > 0 && filter !== 'saved' && (
         <div className="library-actions">
-          <span className="muted small">{visible.length} shown</span>
+          <span className="row">
+            <span className="muted small">{visible.length} shown</span>
+            <TileSizePicker />
+          </span>
           <button className="link small danger" disabled={!removeIds.length || !!running} onClick={() => setRemoving(true)} title={filter === 'all' ? 'Take every photo out of this library' : 'Take these photos out of this library'}>
             {filter === 'all' ? 'Clear library…' : linkFilter ? 'Remove this folder…' : `Remove ${visible.length}…`}
           </button>
@@ -224,6 +228,7 @@ function PreviewPane({ usage }: { usage: Map<string, number> }) {
   const asset = useEditor((s) => (id ? s.assetMap.get(id) : undefined));
   const patch = useEditor((s) => s.patchAsset);
   const [open, setOpen] = useState(true);
+  const [big, setBig] = useState(false);
   const used = asset ? usage.get(asset.id) ?? 0 : 0;
   const showInBook = () => {
     const st = useEditor.getState();
@@ -248,8 +253,9 @@ function PreviewPane({ usage }: { usage: Map<string, number> }) {
               e.dataTransfer.setData(ASSET_MIME, asset.id);
               e.dataTransfer.effectAllowed = 'copy';
             }}>
-              <img src={thumbUrl(asset.id, 'm')} alt={asset.fileName} draggable={false} />
+              <img src={thumbUrl(asset.id, 'm')} alt={asset.fileName} draggable={false} onClick={() => setBig(true)} title="Click to see it full-screen" />
             </div>
+            {big && <Lightbox src={thumbUrl(asset.id, 'm')} caption={`${asset.fileName} · ${asset.widthPx} × ${asset.heightPx}`} onClose={() => setBig(false)} />}
             <div className="preview-meta">
               <strong className="ellipsis" title={asset.fileName}>{asset.fileName}</strong>
               <span className="muted small">{asset.capturedAt ? formatTaken(asset.capturedAt) : 'No capture date'}</span>
@@ -270,6 +276,35 @@ function PreviewPane({ usage }: { usage: Map<string, number> }) {
           <p className="muted small preview-empty">Click a photo to preview it here. Drag photos onto a frame to replace, or onto empty space to add.</p>
         )
       )}
+    </div>
+  );
+}
+
+/** S / M / L: how many photos fit on a row (the panel can also be dragged wider). */
+function TileSizePicker() {
+  const { tile } = useLibraryPrefs();
+  return (
+    <span className="tile-size" role="group" aria-label="Photo size">
+      {(['s', 'm', 'l'] as const).map((t) => (
+        <button key={t} className={tile === t ? 'on' : ''} aria-pressed={tile === t} title={{ s: 'Small photos', m: 'Medium photos', l: 'Large photos' }[t]} onClick={() => setLibraryPrefs({ tile: t })}>
+          {t.toUpperCase()}
+        </button>
+      ))}
+    </span>
+  );
+}
+
+/** A photo as large as the window allows. Click anywhere or press Escape to close. */
+function Lightbox({ src, caption, onClose }: { src: string; caption: string; onClose: () => void }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+  return (
+    <div className="lightbox" role="dialog" aria-label="Photo" onClick={onClose}>
+      <img src={src} alt="" />
+      <span className="lightbox-caption">{caption} · click or press Esc to close</span>
     </div>
   );
 }
@@ -386,6 +421,9 @@ function SavedPhotos() {
 }
 
 const Tile = memo(function Tile({ asset, used, similar, previewed }: { asset: PhotoAsset; used: number; similar: number; previewed: boolean }) {
+  // Big tiles (a wide library, or Large photos) need the sharper thumbnail.
+  const prefs = useLibraryPrefs();
+  const sharp = (prefs.width - 24) / tileColumns(prefs) > 190;
   const patch = useEditor((s) => s.patchAsset);
   return (
     <div
@@ -401,7 +439,7 @@ const Tile = memo(function Tile({ asset, used, similar, previewed }: { asset: Ph
       }}
       title={`${asset.fileName}\n${asset.widthPx}×${asset.heightPx}${asset.capturedAt ? `\n${asset.capturedAt.replace('T', ' ')}` : '\nNo capture date'}`}
     >
-      <img src={thumbUrl(asset.id)} alt={asset.fileName} loading="lazy" decoding="async" draggable={false} />
+      <img src={thumbUrl(asset.id, sharp ? 'm' : 's')} alt={asset.fileName} loading="lazy" decoding="async" draggable={false} />
       <div className="tile-badges">
         {used > 0 && <span className="badge badge-used">{used > 1 ? `×${used}` : 'In book'}</span>}
         {asset.exactDuplicateOf && <span className="badge badge-warn">Duplicate</span>}

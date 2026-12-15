@@ -89,10 +89,12 @@ export function applyTheme(doc: BookDocument, themeId: string, tint = true): Boo
   const recolor = (e: Element): Element =>
     e.type === 'shape' ? { ...e, fill: swap(e.fill), ...(e.strokeColor ? { strokeColor: swap(e.strokeColor) } : {}) }
       : e.type === 'calendar' ? { ...e, color: swap(e.color), accent: swap(e.accent) } : e;
+  // Page and cover backgrounds in the old theme's colours follow too (a colour cover, a colour page).
+  const ground = <T extends { background?: string }>(x: T): T => (x.background ? { ...x, background: swap(x.background) } : x);
   next = {
     ...next,
-    spreads: next.spreads.map((s) => ({ ...s, elements: s.elements.map(recolor) })),
-    ...(next.cover ? { cover: { ...next.cover, elements: next.cover.elements.map(recolor) } } : {}),
+    spreads: next.spreads.map((s) => ground({ ...s, elements: s.elements.map(recolor) })),
+    ...(next.cover ? { cover: ground({ ...next.cover, elements: next.cover.elements.map(recolor) }) } : {}),
   };
   if (tint && t.grade) return { ...next, grade: gradeFromPreset(t.grade) };
   return oldGrade && doc.grade?.preset === oldGrade ? { ...next, grade: undefined } : next;

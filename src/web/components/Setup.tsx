@@ -1,19 +1,19 @@
 import { useDeferredValue, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
-  BOOK_TEMPLATES, BOOK_THEMES, MIX_STYLE, OWN_TEMPLATE, POSTER_TEMPLATES, STYLE_PRESETS, TEMPLATE_CATEGORIES, WORD_CHOICES, applyBookTemplate, applyPosterTemplate, binding, bookTemplate,
+  BOOK_KINDS, BOOK_TEMPLATES, BOOK_THEMES, COVER_TEMPLATES, EDITION_FEELS, EDITION_TEMPLATES, MIX_STYLE, OWN_TEMPLATE, POSTER_TEMPLATES, TEMPLATE_CATEGORIES, WORD_CHOICES, applyBookTemplate, applyPosterTemplate, binding, bookTemplate, bookTheme, editionCovers, editionPalettes,
   changeTheme, curatePool, currentOptions, evenPageCount, generatePoster, hasChapters, mixFromStyle, setSurfaceBackground, setTitle, suggestPageCount, templateOptions, textPages, wordOptions,
   type BookDocument, type BookTemplateOptions, type CollageSettings, type PhotoAsset, type SavedTemplate,
 } from '../../core';
 import { api, thumbUrl } from '../api';
 import { useEditor } from '../store';
-import { BookPages, Surface, TemplateStrip, usePreviews } from './BookPreview';
+import { BookPages, FrontCover, Surface, TemplateStrip, usePreviews } from './BookPreview';
 import { CAPTION_CHOICES, CoverOptions, decorLabel } from './BookTemplates';
 import { Builder, Check, TextPageChecks } from './Builder';
 import { FolderPicker } from './FolderPicker';
 import { Icon } from './Icon';
 import { initialCollageSettings } from './PosterUI';
 
-// Guided setup for a new project (photos → style → template → theme → words), and the same thing
+// Guided setup for a new project (photos → book → design → colour → writing → cover → length), and the same thing
 // opened later to browse templates. It sits over the pages and the side panel but leaves the
 // library in view. Every choice is previewed with your own photos; nothing changes until the end.
 
@@ -144,13 +144,20 @@ function Choice({ on, onClick, name, description, badge, children }: { on: boole
 
 // ---- books -----------------------------------------------------------------------------------------
 
+// The book setup is a short questionnaire: one plain question per screen, a few answers each, the
+// book on the right following along. Designed in the Design Lab first (design-lab/setup.html).
 const BOOK_STEPS: Step[] = [
   { id: 'photos', label: 'Photos', heading: 'Start with your photos', hint: 'The book is designed around them, so the next steps show you the real thing.' },
-  { id: 'style', label: 'Style', heading: 'How should photos be arranged?', hint: 'This sets how many go on a page and how they sit.' },
-  { id: 'template', label: 'Template', heading: 'Pick a design', hint: 'Each one is shown with your photos. None of them add pages of text unless you ask.' },
-  { id: 'theme', label: 'Theme', heading: 'Choose colours and type', hint: 'Any theme works with any design.' },
-  { id: 'words', label: 'Words', heading: 'How much writing?', hint: 'Start with as little as you like. You can add or remove text pages any time.' },
+  { id: 'kind', label: 'Book', heading: 'What is this book?', hint: 'This only decides which designs are suggested first.' },
+  { id: 'feel', label: 'Design', heading: 'How should it feel?', hint: 'Each design is shown with your photos. You can change anything later.' },
+  { id: 'colour', label: 'Colour', heading: 'Choose a colour', hint: 'Every option keeps the design’s character.' },
+  { id: 'words', label: 'Writing', heading: 'How much writing?', hint: 'Start with as little as you like. Words can be added or removed any time.' },
+  { id: 'cover', label: 'Cover', heading: 'Choose a cover', hint: 'Covers made for this design. Type the title and it appears on them.' },
+  { id: 'length', label: 'Length', heading: 'How long?', hint: 'Page counts are worked out from how many photos you have.' },
+  { id: 'review', label: 'Review', heading: 'Your book', hint: 'Everything here can still be changed after it’s made.' },
 ];
+/** Older entry points name the steps of the earlier setup. */
+const OLD_STEPS: Record<string, string> = { style: 'kind', template: 'feel', theme: 'colour' };
 
 /** A spread-out handful of photos: enough to show a design, quick to draft. */
 function sample(assets: PhotoAsset[], n: number): PhotoAsset[] {
@@ -188,8 +195,10 @@ function BookSetup() {
   const assetMap = useEditor((s) => s.assetMap);
   const setup = useEditor((s) => s.setup)!;
   const guided = setup.mode === 'guided';
-  const steps = guided ? BOOK_STEPS : BOOK_STEPS.filter((s) => s.id !== 'photos');
-  const step = setup.step;
+  const steps = guided ? BOOK_STEPS : BOOK_STEPS.filter((s) => s.id !== 'photos' && s.id !== 'kind');
+  const asked = OLD_STEPS[setup.step] ?? setup.step;
+  const step = steps.some((s) => s.id === asked) ? asked : steps[0].id;
+  const goTo = (id: string) => useEditor.setState({ setup: { ...setup, step: id } });
   const [choice, setChoice] = useState<BookChoice>(() => {
     const t = bookTemplate(doc.template) ?? BOOK_TEMPLATES[0];
     const options = doc.template ? currentOptions(doc) : templateOptions(t);
@@ -197,12 +206,13 @@ function BookSetup() {
     return setup.build ? ownFrom(first) : first;
   });
   const [building, setBuilding] = useState(!!setup.build);
+  const [kind, setKind] = useState<string | null>(null);
+  const [library, setLibrary] = useState(!!setup.build || (!!doc.template && !EDITION_TEMPLATES.some((x) => x.id === doc.template)));
+  const [allColours, setAllColours] = useState(false);
   const [saved, setSaved] = useState<SavedTemplate[]>([]);
   useEffect(() => {
     api.templates().then(setSaved).catch(() => undefined);
   }, []);
-  // Once you pick a style or theme yourself, trying another template keeps it.
-  const [picked, setPicked] = useState({ style: false, theme: false });
   const t = bookTemplate(choice.templateId)!;
   const o = choice.options;
   const name = o.name ?? t.name;
@@ -211,12 +221,11 @@ function BookSetup() {
   const chapters = useMemo(() => hasChapters(assets), [assets]);
   const ready = usable > 0;
 
+  /** A design brings its own colours, cover and arrangement; what you said about words carries over. */
   const pickTemplate = (id: string) => setChoice((c) => {
     const next = bookTemplate(id)!;
-    const keepStyle = picked.style && c.options.stylePresetId !== MIX_STYLE;
-    return { ...c, templateId: id, savedId: undefined, options: { ...c.options, name: undefined, cover: next.cover, decor: next.decor, ...(keepStyle ? {} : { stylePresetId: next.stylePresetId }), ...(picked.theme ? {} : { themeId: next.themeId }) } };
+    return { ...c, templateId: id, savedId: undefined, options: { ...c.options, name: undefined, cover: next.cover, decor: next.decor, stylePresetId: next.stylePresetId, themeId: next.themeId, mix: undefined } };
   });
-
   const pickSaved = (x: SavedTemplate) => setChoice((c) => ({ ...c, templateId: OWN_TEMPLATE.id, savedId: x.id, options: x.options }));
   const startBuilding = () => {
     setChoice(ownFrom);
@@ -252,17 +261,34 @@ function BookSetup() {
   const few = useMemo(() => sample(assets, 36), [assets]);
   const blank = useMemo<BookDocument>(() => ({ ...doc, spreads: doc.spreads.map((s) => ({ ...s, locked: false })) }), [doc]);
   const cardBase = `${few.map((a) => a.id).join()}|${choice.title}|${choice.subtitle}`;
-  const styleDocs = usePreviews(`${step === 'style'}|${cardBase}|${choice.templateId}|${o.themeId}`, step === 'style' && few.length ? STYLE_PRESETS.map((p) => p.id) : [],
-    (id) => build(blank, few, choice, { options: { stylePresetId: id, frontPages: [], backPages: [], chapterPages: false }, pages: 12 }).doc);
-  const templates = useMemo(() => [...BOOK_TEMPLATES].sort((a, b) => TEMPLATE_CATEGORIES.indexOf(a.category) - TEMPLATE_CATEGORIES.indexOf(b.category)), []);
-  const templateDocs = usePreviews(`${step === 'template'}|${building}|${saved.map((x) => x.id + JSON.stringify(x.options)).join()}|${cardBase}|${picked.style && o.stylePresetId}|${picked.theme && o.themeId}`, step === 'template' && few.length && !building ? [...saved.map((x) => `saved:${x.id}`), ...templates.map((x) => x.id)] : [], (id) => {
+  const lean = { frontPages: [], backPages: [], chapterPages: false };
+
+  // ---- the design question: the editions, ordered by what the book is for; the rest of the library on request
+  const editions = useMemo(() => {
+    const first = BOOK_KINDS.find((k) => k.id === kind)?.suggest ?? [];
+    return [...first, ...EDITION_TEMPLATES.map((x) => x.id).filter((id) => !first.includes(id))].map((id) => bookTemplate(id)!);
+  }, [kind]);
+  const suggested = new Set(BOOK_KINDS.find((k) => k.id === kind)?.suggest.slice(0, 2) ?? []);
+  const templates = useMemo(() => [...BOOK_TEMPLATES].filter((x) => x.category !== 'Editions').sort((a, b) => TEMPLATE_CATEGORIES.indexOf(a.category) - TEMPLATE_CATEGORIES.indexOf(b.category)), []);
+  const feelIds = step === 'feel' && few.length && !building ? [...editions.map((x) => x.id), ...(library ? [...saved.map((x) => `saved:${x.id}`), ...templates.map((x) => x.id)] : [])] : [];
+  const templateDocs = usePreviews(`${step === 'feel'}|${building}|${library}|${saved.map((x) => x.id + JSON.stringify(x.options)).join()}|${cardBase}`, feelIds, (id) => {
     const mine = saved.find((x) => `saved:${x.id}` === id);
     if (mine) return build(blank, few, choice, { templateId: OWN_TEMPLATE.id, options: mine.options, pages: 12 }).doc;
-    const x = bookTemplate(id)!;
-    return build(blank, few, choice, { templateId: id, options: { ...templateOptions(x), ...(picked.style ? { stylePresetId: o.stylePresetId } : {}), ...(picked.theme ? { themeId: o.themeId } : {}) }, pages: 12 }).doc;
+    return build(blank, few, choice, { templateId: id, options: { ...templateOptions(bookTemplate(id)!), captions: o.captions, headlines: o.headlines }, pages: 12 }).doc;
   });
-  const themeDocs = usePreviews(`${step === 'theme'}|${cardBase}|${choice.templateId}|${o.stylePresetId}|${o.tint}`, step === 'theme' && few.length ? BOOK_THEMES.map((x) => x.id) : [], (id) =>
-    changeTheme(build(blank, few, choice, { options: { frontPages: [], backPages: [], chapterPages: false }, pages: 12 }).doc, id, o.tint));
+
+  // ---- colour: the design's own palettes, every theme on request
+  const palettes = editionPalettes(t.id);
+  const colourIds = palettes.length ? palettes : [t.themeId];
+  const themeIds = step === 'colour' && few.length ? [...new Set([...colourIds, ...(allColours ? BOOK_THEMES.map((x) => x.id) : [])])] : [];
+  const themeDocs = usePreviews(`${step === 'colour'}|${cardBase}|${choice.templateId}|${o.stylePresetId}|${o.tint}|${allColours}`, themeIds, (id) =>
+    changeTheme(build(blank, few, choice, { options: lean, pages: 12 }).doc, id, o.tint));
+
+  // ---- cover: the covers made for this design, every cover on request
+  const ownCovers = editionCovers(t.id);
+  const covers = ownCovers.length ? ownCovers : [...new Set([o.cover, 'cover-feature', 'cover-framed'])];
+  const coverDocs = usePreviews(`${step === 'cover'}|${cardBase}|${choice.templateId}|${o.themeId}`, step === 'cover' && few.length ? [...new Set([...covers, o.cover])] : [], (id) =>
+    build(blank, few, choice, { options: { ...lean, cover: id }, pages: 12 }).doc);
 
   const finish = () => {
     const st = useEditor.getState();
@@ -280,122 +306,151 @@ function BookSetup() {
   const b = binding(doc.settings);
   const least = b.minPages ?? 4;
   const most = b.maxPages ?? 800;
-  const setPages = (n: number) => setChoice((c) => ({ ...c, pages: Math.max(least, Math.min(most, evenPageCount(n))) }));
-  const suggested = useMemo(() => suggestPageCount(doc, assets, o, t.id), [doc, assets, o, t.id]);
+  const clampPages = (n: number) => Math.max(least, Math.min(most, evenPageCount(n)));
+  const setPages = (n: number) => setChoice((c) => ({ ...c, pages: clampPages(n) }));
+  const comfortable = useMemo(() => suggestPageCount(doc, assets, o, t.id), [doc, assets, o, t.id]);
+  const lengths = [
+    { id: 'short', name: 'Short', pages: clampPages(comfortable * 0.75), hint: 'The best photos only, with more room around each.' },
+    { id: 'comfortable', name: 'Comfortable', pages: comfortable, hint: `Suggested for your ${usable} photos.` },
+    { id: 'everything', name: 'Everything', pages: clampPages(comfortable * 1.35), hint: 'Every good photo finds a place.' },
+  ].filter((l, i, all) => all.findIndex((x) => x.pages === l.pages) === i);
   const words = WORD_CHOICES.find((w) => {
     const x = wordOptions(w.id, t);
     return !!x.headlines === !!o.headlines && x.captions === o.captions && x.chapterPages === o.chapterPages && x.frontPages.join() === o.frontPages.join() && x.backPages.join() === o.backPages.join();
   })?.id;
   const CARD = 336;
+  const row = (on: boolean, title: string, hint: string, onClick: () => void, badge?: string) => (
+    <button key={title} className={`choice choice-row ${on ? 'on' : ''}`} aria-pressed={on} onClick={onClick}>
+      <span className="choice-name"><strong>{title}</strong>{badge && <em>{badge}</em>}</span>
+      <span className="muted small">{hint}</span>
+    </button>
+  );
+  const coverName = (id: string) => COVER_TEMPLATES.find((c) => c.id === id)?.name ?? id;
 
   const options = (
     <>
       {step === 'photos' && <PhotosStep what="book" />}
 
-      {step === 'style' && (
-        <div className="choices">
-          <button className={`choice choice-row ${picked.style ? '' : 'on'}`} aria-pressed={!picked.style} onClick={() => {
-            setPicked((x) => ({ ...x, style: false }));
-            set({ stylePresetId: t.stylePresetId });
-          }}>
-            <strong>Let the design decide</strong>
-            <span className="muted small">Each template uses the arrangement it was made for.</span>
-          </button>
-          {STYLE_PRESETS.map((p) => (
-            <Choice key={p.id} name={p.name} description={p.description} on={picked.style && o.stylePresetId === p.id} onClick={() => {
-              setPicked((x) => ({ ...x, style: true }));
-              set({ stylePresetId: p.id });
-            }}>
-              {styleDocs.get(p.id) && <TemplateStrip doc={styleDocs.get(p.id)!} assets={assetMap} width={CARD} />}
-            </Choice>
-          ))}
+      {step === 'kind' && (
+        <div className="choices choices-two">
+          {BOOK_KINDS.map((k) => row(kind === k.id, k.name, k.hint, () => {
+            setKind(k.id);
+            if (!doc.template) pickTemplate(k.suggest[0]);
+            goTo('feel');
+          }))}
         </div>
       )}
 
-      {step === 'template' && building && (
+      {step === 'feel' && building && (
         <Builder o={o} set={set} chapters={chapters} saved={saved.find((x) => x.id === choice.savedId)} onBack={() => setBuilding(false)} onSave={saveOwn} key={choice.savedId ?? 'new'} />
       )}
 
-      {step === 'template' && !building && (
+      {step === 'feel' && !building && (
         <>
-          <button className={`choice choice-row choice-own ${choice.templateId === OWN_TEMPLATE.id && !choice.savedId ? 'on' : ''}`} onClick={startBuilding}>
-            <Icon name="sliders" size={18} />
-            <span>
-              <strong>Build your own</strong>
-              <span className="muted small">Pick and choose the features you like, starting from {name}.</span>
-            </span>
-          </button>
-          {saved.length > 0 && (
-            <div className="choices">
-              <div className="section-title">Your templates</div>
-              {saved.map((x) => (
-                <div key={x.id} className="choice-group choice-saved">
-                  <Choice name={x.name} on={choice.savedId === x.id} onClick={() => pickSaved(x)}>
-                    {templateDocs.get(`saved:${x.id}`) && <TemplateStrip doc={templateDocs.get(`saved:${x.id}`)!} assets={assetMap} width={CARD} />}
-                  </Choice>
-                  <div className="row">
-                    <button className="link small" onClick={() => {
-                      pickSaved(x);
-                      setBuilding(true);
-                    }}>Edit</button>
-                    <DeleteSaved onDelete={() => void deleteOwn(x)} name={x.name} />
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
           <div className="choices">
-            {templates.map((x, i) => (
-              <div key={x.id} className="choice-group">
-                {x.category !== templates[i - 1]?.category && <div className="section-title">{x.category}</div>}
-                <Choice name={x.name} description={x.description} on={choice.templateId === x.id} onClick={() => pickTemplate(x.id)} badge={x.id === doc.template ? 'In use' : undefined}>
-                  {templateDocs.get(x.id) && <TemplateStrip doc={templateDocs.get(x.id)!} assets={assetMap} width={CARD} more nth={i} />}
+            {editions.map((x, i) => {
+              const f = EDITION_FEELS[x.id];
+              return (
+                <Choice key={x.id} name={x.name} on={choice.templateId === x.id} onClick={() => pickTemplate(x.id)} badge={suggested.has(x.id) ? `Suggested for ${BOOK_KINDS.find((k) => k.id === kind)!.name.toLowerCase()}` : x.id === doc.template ? 'In use' : undefined}
+                  description={f ? `${f.words.join(' · ')}. ${f.line}` : x.description}>
+                  {templateDocs.get(x.id) && <TemplateStrip doc={templateDocs.get(x.id)!} assets={assetMap} width={CARD} nth={i} />}
                 </Choice>
-              </div>
-            ))}
+              );
+            })}
           </div>
+          <button className="link setup-more-toggle" onClick={() => setLibrary(!library)}>{library ? 'Hide the other designs' : `See all ${BOOK_TEMPLATES.length} designs, or build your own`}</button>
+          {library && (
+            <>
+              <button className={`choice choice-row choice-own ${choice.templateId === OWN_TEMPLATE.id && !choice.savedId ? 'on' : ''}`} onClick={startBuilding}>
+                <Icon name="sliders" size={18} />
+                <span>
+                  <strong>Build your own</strong>
+                  <span className="muted small">Pick and choose the features you like, starting from {name}.</span>
+                </span>
+              </button>
+              {saved.length > 0 && (
+                <div className="choices">
+                  <div className="section-title">Your templates</div>
+                  {saved.map((x) => (
+                    <div key={x.id} className="choice-group choice-saved">
+                      <Choice name={x.name} on={choice.savedId === x.id} onClick={() => pickSaved(x)}>
+                        {templateDocs.get(`saved:${x.id}`) && <TemplateStrip doc={templateDocs.get(`saved:${x.id}`)!} assets={assetMap} width={CARD} />}
+                      </Choice>
+                      <div className="row">
+                        <button className="link small" onClick={() => {
+                          pickSaved(x);
+                          setBuilding(true);
+                        }}>Edit</button>
+                        <DeleteSaved onDelete={() => void deleteOwn(x)} name={x.name} />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div className="choices">
+                {templates.map((x, i) => (
+                  <div key={x.id} className="choice-group">
+                    {x.category !== templates[i - 1]?.category && <div className="section-title">{x.category}</div>}
+                    <Choice name={x.name} description={x.description} on={choice.templateId === x.id} onClick={() => pickTemplate(x.id)} badge={x.id === doc.template ? 'In use' : undefined}>
+                      {templateDocs.get(x.id) && <TemplateStrip doc={templateDocs.get(x.id)!} assets={assetMap} width={CARD} nth={i} />}
+                    </Choice>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
         </>
       )}
 
-      {step === 'theme' && (
+      {step === 'colour' && (
         <>
+          <div className="choices choices-two">
+            {colourIds.map((id) => (
+              <Choice key={id} name={bookTheme(id)?.name ?? id} on={o.themeId === id} badge={id === t.themeId ? 'As designed' : undefined} onClick={() => set({ themeId: id })}>
+                {themeDocs.get(id) && <TemplateStrip doc={themeDocs.get(id)!} assets={assetMap} width={160} />}
+              </Choice>
+            ))}
+          </div>
           <label className="field check">
             <input type="checkbox" checked={o.tint} onChange={(e) => set({ tint: e.target.checked })} />
             <span>Tint photos to match</span>
           </label>
-          <div className="choices choices-two">
-            {BOOK_THEMES.map((th) => (
-              <Choice key={th.id} name={th.name} on={o.themeId === th.id} badge={th.id === t.themeId ? 'Original' : undefined} onClick={() => {
-                setPicked((x) => ({ ...x, theme: true }));
-                set({ themeId: th.id });
-              }}>
-                {themeDocs.get(th.id) && <TemplateStrip doc={themeDocs.get(th.id)!} assets={assetMap} width={160} />}
-              </Choice>
-            ))}
-          </div>
+          <button className="link setup-more-toggle" onClick={() => setAllColours(!allColours)}>{allColours ? 'Hide the other colours' : 'More colours (any theme, even ones not made for this design)'}</button>
+          {allColours && (
+            <div className="choices choices-two">
+              {BOOK_THEMES.filter((th) => !colourIds.includes(th.id)).map((th) => (
+                <Choice key={th.id} name={th.name} on={o.themeId === th.id} onClick={() => set({ themeId: th.id })}>
+                  {themeDocs.get(th.id) && <TemplateStrip doc={themeDocs.get(th.id)!} assets={assetMap} width={160} />}
+                </Choice>
+              ))}
+            </div>
+          )}
         </>
       )}
 
       {step === 'words' && (
         <>
           <div className="choices">
-            {WORD_CHOICES.map((w) => (
-              <button key={w.id} className={`choice choice-row ${words === w.id ? 'on' : ''}`} aria-pressed={words === w.id} onClick={() => set(wordOptions(w.id, t))}>
-                <strong>{w.name}</strong>
-                <span className="muted small">{w.description}</span>
-              </button>
-            ))}
+            {WORD_CHOICES.map((w) => row(words === w.id, w.name, w.description, () => set(wordOptions(w.id, t))))}
           </div>
-          <div className="field">
-            <span>Captions under photos</span>
-            <div className="seg seg-wide">
-              {CAPTION_CHOICES.map((c) => <button key={c.id} className={o.captions === c.id ? 'on' : ''} title={c.description} onClick={() => set({ captions: c.id })}>{c.name}</button>)}
+          <details className="setup-details">
+            <summary>More options: captions and text pages</summary>
+            <div className="field">
+              <span>Captions under photos</span>
+              <div className="seg seg-wide">
+                {CAPTION_CHOICES.map((c) => <button key={c.id} className={o.captions === c.id ? 'on' : ''} title={c.description} onClick={() => set({ captions: c.id })}>{c.name}</button>)}
+              </div>
             </div>
-          </div>
-          <div className="field">
-            <span>Text pages</span>
-            <TextPageChecks o={o} set={set} chapters={chapters} />
-          </div>
+            <div className="field">
+              <span>Text pages</span>
+              <TextPageChecks o={o} set={set} chapters={chapters} />
+            </div>
+          </details>
+        </>
+      )}
+
+      {step === 'cover' && (
+        <>
           <label className="field">
             <span>Title</span>
             <input value={choice.title} onChange={(e) => setChoice((c) => ({ ...c, title: e.target.value }))} />
@@ -404,36 +459,68 @@ function BookSetup() {
             <span>Subtitle</span>
             <input value={choice.subtitle} placeholder="Defaults to the date range" onChange={(e) => setChoice((c) => ({ ...c, subtitle: e.target.value }))} />
           </label>
+          <div className="choices choices-covers">
+            {[...new Set([...covers, o.cover])].map((id) => (
+              <Choice key={id} name={coverName(id)} on={o.cover === id} onClick={() => set({ cover: id })} badge={id === t.cover ? 'Made for it' : undefined}>
+                {coverDocs.get(id) && <FrontCover doc={coverDocs.get(id)!} height={150} assets={assetMap} />}
+              </Choice>
+            ))}
+          </div>
+          <details className="setup-details">
+            <summary>Any other cover</summary>
+            <select aria-label="Cover" value={o.cover} onChange={(e) => set({ cover: e.target.value })}>
+              <CoverOptions />
+            </select>
+            {t.decor.length > 0 && <label className="field check" title={decorLabel(t.decor)}><input type="checkbox" checked={o.decor.length > 0} onChange={(e) => set({ decor: e.target.checked ? t.decor : [] })} /><span>Decorations</span></label>}
+          </details>
         </>
+      )}
+
+      {step === 'length' && (
+        <>
+          <div className="choices">
+            {lengths.map((l) => row(choice.pages === l.pages, `${l.name} · ${l.pages} pages`, l.hint, () => setPages(l.pages), l.id === 'comfortable' ? 'Suggested' : undefined))}
+          </div>
+          <div className="field">
+            <span>Or exactly</span>
+            <div className="stepper" title="Pages">
+              <button onClick={() => setPages(choice.pages - 2)} disabled={choice.pages <= least} aria-label="Fewer pages">−</button>
+              <span className="stepper-value">{choice.pages} pages</span>
+              <button onClick={() => setPages(choice.pages + 2)} disabled={choice.pages >= most} aria-label="More pages">+</button>
+            </div>
+          </div>
+        </>
+      )}
+
+      {step === 'review' && (
+        <dl className="setup-summary">
+          {[
+            ...(guided ? [['kind', 'Book', BOOK_KINDS.find((k) => k.id === kind)?.name ?? 'Not said']] : []),
+            ['feel', 'Design', name],
+            ['colour', 'Colour', bookTheme(o.themeId)?.name ?? o.themeId],
+            ['words', 'Writing', WORD_CHOICES.find((w) => w.id === words)?.name ?? 'Your own mix'],
+            ['cover', 'Cover', `${coverName(o.cover)} · “${choice.title}”`],
+            ['length', 'Length', `${choice.pages} pages`],
+          ].map(([id, label, value]) => (
+            <div key={id} className="setup-summary-row">
+              <dt>{label}</dt>
+              <dd>{value}</dd>
+              <button className="link small" onClick={() => goTo(id)}>Change</button>
+            </div>
+          ))}
+        </dl>
       )}
     </>
   );
 
-  const shownSteps = building ? steps.map((x) => (x.id === 'template' ? { ...x, heading: 'Build your own', hint: 'Switch on the things you like. The book on the right follows along.' } : x)) : steps;
+  const shownSteps = building ? steps.map((x) => (x.id === 'feel' ? { ...x, heading: 'Build your own', hint: 'Switch on the things you like. The book on the right follows along.' } : x)) : steps;
   const wordPages = result ? textPages(result.doc).length : 0;
   const preview = result && (
     <>
       <div className="setup-preview-head">
         <div>
           <strong>{name}</strong>
-          <span className="muted small"> · {result.report.pages} pages · {result.report.selected} of {usable} photos{wordPages ? ` · ${wordPages} text page${wordPages === 1 ? '' : 's'}` : ''}</span>
-        </div>
-        <div className="row">
-          {step === 'template' && !building && (
-            <>
-              <button className="btn btn-small" onClick={startBuilding}><Icon name="sliders" size={13} /> Customise</button>
-              <select aria-label="Cover" value={o.cover} onChange={(e) => set({ cover: e.target.value })}>
-                <CoverOptions prefix="Cover: " />
-              </select>
-              {t.decor.length > 0 && <label className="field check" title={decorLabel(t.decor)}><input type="checkbox" checked={o.decor.length > 0} onChange={(e) => set({ decor: e.target.checked ? t.decor : [] })} /><span>Decorations</span></label>}
-            </>
-          )}
-          {suggested !== choice.pages && <button className="link small" onClick={() => setPages(suggested)} title="A comfortable length for this many photos in this style">Suggested: {suggested}</button>}
-          <div className="stepper" title="Pages">
-            <button onClick={() => setPages(choice.pages - 2)} disabled={choice.pages <= least} aria-label="Fewer pages">−</button>
-            <span className="stepper-value">{choice.pages} pages</span>
-            <button onClick={() => setPages(choice.pages + 2)} disabled={choice.pages >= most} aria-label="More pages">+</button>
-          </div>
+          <span className="muted small"> · {bookTheme(o.themeId)?.name} · {result.report.pages} pages · {result.report.selected} of {usable} photos{wordPages ? ` · ${wordPages} text page${wordPages === 1 ? '' : 's'}` : ''}</span>
         </div>
       </div>
       {result.report.notes.length > 0 && <p className="muted small">{result.report.notes.join(' ')}</p>}
@@ -442,8 +529,8 @@ function BookSetup() {
   );
 
   return (
-    <Shell steps={shownSteps} step={step} onStep={(id) => useEditor.setState({ setup: { ...setup, step: id } })} ready={ready} guided={guided}
-      finish={finish} finishLabel={guided ? 'Create my book' : 'Use this template'} options={options} preview={preview} />
+    <Shell steps={shownSteps} step={step} onStep={goTo} ready={ready} guided={guided}
+      finish={finish} finishLabel={guided ? 'Create my book' : 'Use this design'} options={options} preview={preview} />
   );
 }
 

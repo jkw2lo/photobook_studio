@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import { COVER_INDEX, editPhotos, findSurface, innerBox, issueCounts, moveElements, panCrop, photoSize, tiltImage, updateElement, zoomCropAt } from '../../core';
 import { applyAreaTool, duplicate, group, remove, toggleLock, togglePin, ungroup, copyLook, pasteLook } from '../elementActions';
+import { LIBRARY_WIDTH, setLibraryPrefs, tileColumns, useLibraryPrefs } from '../libraryPrefs';
 import { retrySave, selectedElement, selectedIds, useEditor } from '../store';
 import { Canvas } from './Canvas';
 import { ExportDialog } from './ExportDialog';
@@ -39,6 +40,7 @@ function focusAutoCollage() {
 }
 
 export function Editor({ projectId }: { projectId: string }) {
+  const libPrefs = useLibraryPrefs();
   // Narrow selectors: the editor shell must not re-render (and re-render every panel) on each drag step.
   const loaded = useEditor((s) => !!s.doc);
   const loadError = useEditor((s) => s.loadError);
@@ -75,8 +77,9 @@ export function Editor({ projectId }: { projectId: string }) {
   if (!loaded) return <div className="center-msg muted">Opening…</div>;
 
   return (
-    <div className="editor">
+    <div className="editor" style={{ '--lib-w': `${libPrefs.width}px`, '--lib-cols': tileColumns(libPrefs) } as CSSProperties}>
       <Library />
+      <LibraryResizer />
       <div className="editor-main">
       <TopBar onGenerate={poster ? focusAutoCollage : focusAutoDraft} onExport={() => setDialog('export')} onPreview={() => setDialog('preview')} onMockup={() => setDialog('mockup')} />
       <div className="workspace">
@@ -90,7 +93,7 @@ export function Editor({ projectId }: { projectId: string }) {
                   ? poster ? 'Let the app build a collage from your best photos, then refine it — or drag photos onto the sheet yourself.' : 'Let the app draft a complete book, then refine it — or drag photos onto the pages yourself.'
                   : 'Use Import in the library. Photos never leave this computer.'}
               </p>
-              <button className="btn btn-primary" onClick={() => useEditor.setState({ setup: { mode: 'guided', step: assetsCount ? 'style' : 'photos' } })}>
+              <button className="btn btn-primary" onClick={() => useEditor.setState({ setup: { mode: 'guided', step: assetsCount ? 'kind' : 'photos' } })}>
                 <Icon name="sparkle" /> Guided setup
               </button>
               {assetsCount > 0 && (
@@ -289,4 +292,48 @@ function useKeyboard(enabled: boolean) {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [enabled]);
+}
+
+/**
+ * The library's right edge: drag to make it wider (bigger photos and preview), double-click to put it
+ * back. Arrow keys work too, for anyone not using a mouse.
+ */
+function LibraryResizer() {
+  const { width } = useLibraryPrefs();
+  const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const start = width;
+    const handle = e.currentTarget;
+    handle.setPointerCapture(e.pointerId);
+    const move = (ev: PointerEvent) => setLibraryPrefs({ width: start + ev.clientX - startX });
+    // However the drag ends (released, cancelled, capture lost), stop following the pointer.
+    const end = () => {
+      handle.removeEventListener('pointermove', move);
+      handle.removeEventListener('pointerup', end);
+      handle.removeEventListener('pointercancel', end);
+      handle.removeEventListener('lostpointercapture', end);
+      document.body.classList.remove('resizing');
+    };
+    document.body.classList.add('resizing');
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', end);
+    handle.addEventListener('pointercancel', end);
+    handle.addEventListener('lostpointercapture', end);
+  };
+  return (
+    <div
+      className="library-resizer" role="separator" aria-orientation="vertical" aria-label="Library width" tabIndex={0}
+      aria-valuemin={LIBRARY_WIDTH.min} aria-valuemax={LIBRARY_WIDTH.max} aria-valuenow={width}
+      title="Drag to resize the library · double-click to reset"
+      onPointerDown={onPointerDown}
+      onDoubleClick={() => setLibraryPrefs({ width: LIBRARY_WIDTH.normal })}
+      onKeyDown={(e) => {
+        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+          e.preventDefault();
+          setLibraryPrefs({ width: width + (e.key === 'ArrowRight' ? 24 : -24) });
+        }
+      }}
+    />
+  );
 }

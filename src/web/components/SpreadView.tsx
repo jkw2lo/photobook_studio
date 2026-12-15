@@ -25,9 +25,11 @@ interface Props {
   hiddenElementId?: string | null;
   /** Colour grade for the photos (the document's). */
   grade?: ColorGrade;
+  /** Editing canvas only: explain, on the unprinted inside covers, why they are there. Never printed. */
+  coverNotes?: boolean;
 }
 
-export const SpreadView = memo(function SpreadView({ settings, style, spreadCount, index, surface, scale, assets, thumbSize = 'm', children, hiddenElementId, grade }: Props) {
+export const SpreadView = memo(function SpreadView({ settings, style, spreadCount, index, surface, scale, assets, thumbSize = 'm', children, hiddenElementId, grade, coverNotes }: Props) {
   const uid = useId().replace(/:/g, '');
   const filterId = `grade${uid}`;
   const bgFilterId = `bggrade${uid}`;
@@ -68,7 +70,9 @@ export const SpreadView = memo(function SpreadView({ settings, style, spreadCoun
               height: px(g.height + 2 * b),
               background: p.printable ? bg : undefined,
             }}
-          />
+          >
+            {coverNotes && !p.printable && px(p.w) >= 150 && <InsideCoverNote front={index === 0} />}
+          </div>
         ))}
       {/* The background photo is part of the page: only whole-page grades change it. */}
       {bgFrame && <ElementView el={bgFrame} scale={scale} offset={b} asset={assets.get(bgFrame.assetId!)} thumbSize={thumbSize} filter={whole.length ? `url(#${bgFilterId})` : undefined} grade={whole[1]} surfaceGrade={whole[0]} />}
@@ -101,6 +105,27 @@ export const SpreadView = memo(function SpreadView({ settings, style, spreadCoun
     </div>
   );
 });
+
+/**
+ * Why a page is unprinted: a bound book opens on page 1 as a right-hand page, facing the inside of
+ * the front cover, and ends on a left-hand page facing the inside of the back cover. Printers don't
+ * print the inside covers (in a hardcover they are glued down), so nothing designed there would appear.
+ */
+function InsideCoverNote({ front }: { front: boolean }) {
+  return (
+    <div className="inside-cover-note" role="note">
+      <strong>{front ? 'Inside front cover' : 'Inside back cover'} · not printed</strong>
+      {front ? (
+        <>
+          <p>In a bound book, page 1 is always a right-hand page. This side is the inside of the cover: it is glued down in a hardcover, and printers leave it blank.</p>
+          <p>To open on a two-page spread, design it across pages 2–3 and keep page 1 simple: the title on its own, a single photo, or left blank.</p>
+        </>
+      ) : (
+        <p>The last page is always a left-hand page. This side is the inside of the back cover, which printers leave blank.</p>
+      )}
+    </div>
+  );
+}
 
 export const ElementView = memo(function ElementView({ el, scale, offset, asset, thumbSize, filter, grade, surfaceGrade }: { el: Element; scale: number; offset: number; asset?: PhotoAsset; thumbSize: 's' | 'm'; filter?: string; grade?: ColorGrade; surfaceGrade?: ColorGrade }) {
   const style: CSSProperties = {

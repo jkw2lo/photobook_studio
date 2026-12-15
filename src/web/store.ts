@@ -213,7 +213,7 @@ export const useEditor = create<EditorState>((set, get) => ({
         saveState: 'saved', lastSavedAt: Date.now(), currentSpread: doc.settings.product === 'poster' ? 0 : Math.min(1, doc.spreads.length - 1),
       });
       // A project with nothing on its pages yet starts with the guided setup.
-      if (doc.spreads.every((s) => !s.elements.length)) set({ setup: { mode: 'guided', step: assets.length ? 'style' : 'photos' } });
+      if (doc.spreads.every((s) => !s.elements.length)) set({ setup: { mode: 'guided', step: assets.length ? 'kind' : 'photos' } });
       void get().refreshSaved();
       await get().refreshLinks();
       void get().syncLinks({ force: true });

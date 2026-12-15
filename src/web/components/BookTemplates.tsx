@@ -141,8 +141,8 @@ export function BookTemplatePanel() {
           <strong className="ellipsis">{o.name ?? t.name}</strong>
           <span className="muted small">{t.description}</span>
             <div className="row">
-              <button className="btn btn-small" disabled={!usable} onClick={() => browse('template', true)} title="Pick and choose its features: kinds of page, spacing, writing, decorations">Customise…</button>
-              <button className="btn btn-small btn-primary" disabled={!usable} onClick={() => browse('template')}>Change…</button>
+              <button className="btn btn-small" disabled={!usable} onClick={() => browse('feel', true)} title="Pick and choose its features: kinds of page, spacing, writing, decorations">Customise…</button>
+              <button className="btn btn-small btn-primary" disabled={!usable} onClick={() => browse('feel')}>Change…</button>
               <button className="btn btn-small" onClick={remove} title="Take the template off: its colours, type, decorations and text pages go, and the photos are drafted again plainly">Remove</button>
             </div>
         </div>
@@ -151,8 +151,8 @@ export function BookTemplatePanel() {
           <strong>No template</strong>
           <span className="muted small">Browse {BOOK_TEMPLATES.length} designs and see each one with your own photos before you pick.</span>
           <div className="row">
-            <button className="btn btn-primary" disabled={!usable} onClick={() => browse('template')}><Icon name="eye" /> Browse templates</button>
-            <button className="btn" disabled={!usable} onClick={() => browse('template', true)}><Icon name="sliders" /> Build your own</button>
+            <button className="btn btn-primary" disabled={!usable} onClick={() => browse('feel')}><Icon name="eye" /> Browse templates</button>
+            <button className="btn" disabled={!usable} onClick={() => browse('feel', true)}><Icon name="sliders" /> Build your own</button>
           </div>
           {!usable && <span className="muted small">Import photos in the library first.</span>}
         </div>

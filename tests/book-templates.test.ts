@@ -102,7 +102,9 @@ describe('book templates', () => {
     const assets = tripAssets();
     const { doc } = applyBookTemplate(book24(), assets, id, { options: STORY });
     expect(printablePages(doc).length).toBe(24);
-    expect(doc.spreads[1].layout).toEqual({ left: 'addon:contents', right: 'addon:intro' });
+    // Books that open on a title spread (pages 2–3) put their front matter after it.
+    const opens = !!arrangementFor(id, bookTemplate(id)!.stylePresetId)?.opening;
+    expect(doc.spreads[opens ? 2 : 1].layout).toEqual({ left: 'addon:contents', right: 'addon:intro' });
     const n = doc.spreads.length;
     expect(doc.spreads[n - 1].layout?.left).toBe('addon:the-end');
     expect(doc.spreads[n - 2].layout?.right).toBe('addon:notes');
@@ -215,7 +217,7 @@ describe('arrangements: spreads designed as a whole', () => {
     const assets = mixed();
     const { doc } = applyBookTemplate(book24(), assets, id);
     const a = arrangementFor(id, bookTemplate(id)!.stylePresetId)!;
-    const designs = new Set(['panorama', ...a.spreads.flatMap(([l, r]) => (r ? [`${l}|${r}`, `${r}|${l}`] : [l, `${l}-turned`]))]);
+    const designs = new Set(['panorama', ...(a.opening ? [a.opening.titleSpread] : []), ...a.spreads.flatMap(([l, r]) => (r ? [`${l}|${r}`, `${r}|${l}`] : [l, `${l}-turned`]))]);
     for (const l of layouts(doc)) expect(designs.has(l), l).toBe(true);
     expect(signatureSpread(doc)).toBeDefined();
     const used = doc.spreads.flatMap((s) => s.elements).flatMap((e) => (e.type === 'image' && e.assetId ? [e.assetId] : []));

@@ -93,11 +93,28 @@ They render through the normal editor, preflight and PDF export.
 
 **New planner option:** `rare` designs in an arrangement (pauses, openers, and Grand Tour's colour pages) are used only when the rhythm calls for them. Without it, a book with few photos per page repeated the one-photo pause four or five times.
 
+**Opening on a title spread:** page 1 is always a right-hand page, facing the inside of the front cover, which printers don't print. So each edition opens on a **half-title** (the book's name alone, small) and puts the lab's two-page title design across **pages 2–3**, the first spread a reader actually sees. Any arrangement can opt in with `opening: { halfTitle, titleSpread }`. A book whose pages 2–3 are locked opens on page 1 as before. The editor's inside-cover pages carry a note explaining why they're unprinted.
+
 **How the editions were checked:** the editions were drafted and exported to PDF with the lab's photos (`scripts/render-editions.ts`), rasterised and reviewed spread by spread.
 
 **Still to improve:**
 - Some designs repeat in sparse books, for example Editorial's hero.
 - In the app, the editions are less finely tuned than in the lab. Moving the lab's photo-aware resolvers into the generator would close that gap.
+
+## 2d. Choosing a look: the setup questionnaire
+
+The old setup asked four overlapping questions (Style, Template, Theme, Words) across about 35 templates, 40 themes and a 27-item cover dropdown. Arrangement came first, before the design that decides it. It's now a questionnaire, prototyped in the lab first (`design-lab/setup.html`), then built into `src/web/components/Setup.tsx`:
+
+1. Photos
+2. **What is this book?** Only orders the suggestions.
+3. **How should it feel?** The six editions, with mood words; the library and "Build your own" are one click away.
+4. **Choose a colour.** The edition's own palette plus three made for it (`editionPalettes`); every theme on request.
+5. **How much writing?** Captions and text pages sit under "More options".
+6. **Choose a cover.** Three covers per edition (`editionCovers`), previewed with the title; any cover on request.
+7. **How long?** Short, comfortable (suggested) or everything, or an exact count.
+8. **Review:** every answer with a Change link, then Create my book.
+
+**Fixed along the way:** a theme change now recolours page and cover backgrounds drawn in the old theme's colours. Before, a colour cover kept its old colour.
 
 ## How to design a new theme or template
 

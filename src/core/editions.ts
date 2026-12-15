@@ -111,7 +111,32 @@ export const EDITION_THEMES: BookTheme[] = [
   { id: 'ed-grandtour', name: 'Lacquer', background: '#fbf8f3', textColor: '#1e1c1a', accent: '#8c2f25', typePack: 'ed-grandtour' },
   { id: 'ed-atelier', name: 'Atelier white', background: '#ffffff', textColor: '#111111', accent: '#111111', typePack: 'ed-atelier' },
   { id: 'ed-heritage', name: 'Linen stock', background: '#e9e5da', textColor: '#2b2924', accent: '#4b5549', typePack: 'ed-heritage' },
+  // Three more palettes per edition, chosen to keep its character (offered in setup's colour question).
+  { id: 'ed-travel-olive', name: 'Stone and olive', background: '#eeebe4', textColor: '#252525', accent: '#4b5549', typePack: 'ed-travel' },
+  { id: 'ed-travel-ink', name: 'White and ink', background: '#ffffff', textColor: '#252525', accent: '#252525', typePack: 'ed-travel' },
+  { id: 'ed-travel-sea', name: 'Sand and sea', background: '#f3eee4', textColor: '#252525', accent: '#2f5d73', typePack: 'ed-travel' },
+  { id: 'ed-quiet-grey', name: 'Warm grey', background: '#eeece7', textColor: '#2a2a28', accent: '#bcb8af', typePack: 'ed-quiet' },
+  { id: 'ed-quiet-white', name: 'White', background: '#ffffff', textColor: '#2a2a28', accent: '#d4d1ca', typePack: 'ed-quiet' },
+  { id: 'ed-quiet-sumi', name: 'Sumi', background: '#262624', textColor: '#e9e6df', accent: '#55534e', typePack: 'ed-quiet' },
+  { id: 'ed-monograph-warm', name: 'Warm neutral', background: '#f4f1ea', textColor: '#232323', accent: '#7a7875', typePack: 'ed-monograph' },
+  { id: 'ed-monograph-bone', name: 'Bone', background: '#f1eee6', textColor: '#2b2925', accent: '#8a857b', typePack: 'ed-monograph' },
+  { id: 'ed-monograph-charcoal', name: 'Charcoal', background: '#232322', textColor: '#e8e6e1', accent: '#9a978f', typePack: 'ed-monograph' },
+  { id: 'ed-grandtour-ink', name: 'Ink blue', background: '#fbf8f3', textColor: '#1e1c1a', accent: '#22344f', typePack: 'ed-grandtour' },
+  { id: 'ed-grandtour-jade', name: 'Jade', background: '#fbf8f3', textColor: '#1e1c1a', accent: '#2f5a4c', typePack: 'ed-grandtour' },
+  { id: 'ed-grandtour-ochre', name: 'Ochre', background: '#fbf8f3', textColor: '#1e1c1a', accent: '#a7782c', typePack: 'ed-grandtour' },
+  { id: 'ed-atelier-bone', name: 'Bone', background: '#f3f0ea', textColor: '#111111', accent: '#111111', typePack: 'ed-atelier' },
+  { id: 'ed-atelier-concrete', name: 'Concrete', background: '#e4e2de', textColor: '#111111', accent: '#111111', typePack: 'ed-atelier' },
+  { id: 'ed-atelier-black', name: 'Black', background: '#111111', textColor: '#f2f2f2', accent: '#f2f2f2', typePack: 'ed-atelier' },
+  { id: 'ed-heritage-sage', name: 'Sage', background: '#dfe4d8', textColor: '#2b2924', accent: '#3f4d3c', typePack: 'ed-heritage' },
+  { id: 'ed-heritage-slate', name: 'Slate', background: '#d9dde0', textColor: '#262a2e', accent: '#3b4752', typePack: 'ed-heritage' },
+  { id: 'ed-heritage-blush', name: 'Blush', background: '#ecdfd8', textColor: '#2e2523', accent: '#6e3b34', typePack: 'ed-heritage' },
 ];
+
+/** The colours setup offers for an edition: its own first, then the three made for it. Empty for other templates. */
+export function editionPalettes(templateId: string): string[] {
+  if (!EDITION_THEMES.some((t) => t.id === templateId)) return [];
+  return EDITION_THEMES.filter((t) => t.id === templateId || t.id.startsWith(`${templateId}-`)).map((t) => t.id);
+}
 
 // ---------- slot helpers (fractions of a page's content box, as in templates.ts) ----------
 
@@ -189,6 +214,24 @@ function layoutsFor(e: EditionDef): LayoutTemplate[] {
       : look === 'bleed' ? [bleedTo(undefined, 0, 0, 1, 0.56, ['top', 'outer', 'inner']), words(undefined, 'kicker', 'label', 0, 0.61, 0.7, 0.03, 'Dates'), own_words('title', 0, 0.65, 1, 0.2, 'Title', { size: 1.3 }), own_words('subtitle', 0, 0.87, 0.8, 0.06, 'Photographs, month year', { italic: true })]
       : [own(undefined, 0.14, 0.06, 0.72, 0.58, [0.5, 1]), own_words('title', 0, 0.72, 1, 0.07, 'Title', { align: 'center' }), own_words('subtitle', 0, 0.8, 1, 0.05, 'Photographs, month year', { align: 'center', italic: true })],
   });
+
+  // ---- opening on a spread (Arrangement.opening): page 1 is a half-title, pages 2–3 the title spread.
+  // Page 1 is always a right-hand page facing the unprinted inside cover, so the two-page title
+  // designs from the lab live on pages 2–3, the first real spread a reader sees.
+  out.push({
+    id: id('halftitle'), name: 'Half-title', scope: 'page', imageCount: 0, special: 'title',
+    slots: look === 'quiet' ? [own_words('title', 0.86, 0, 0.1, 0.5, '', { turn: 90, size: 0.6 })]
+      : look === 'colour' ? [own_words('title', 0, 0.3, 1, 0.08, '', { align: 'center', size: 0.28, tone: 'accent' })]
+      : look === 'bleed' ? [own_words('title', 0, 0.3, 1, 0.08, '', { align: 'center', size: 0.4 })]
+      : look === 'butt' ? [own_words('title', 0, 0, 1, 0.06, '', { size: 0.45 })]
+      : [own_words('title', 0, 0.3, 1, 0.05, '', { align: 'center', size: 0.8 })],
+  });
+  out.push(spread('titlespread', 'Title spread', 1,
+    look === 'bleed' ? [wholePage(L), words(R, 'kicker', 'label', 0, 0, 0.7, 0.03, 'Dates', { tone: 'accent' }), own_words('title', 0, 0.5, 1, 0.26, '', { page: R, foot: true, size: 1.5 }), own_words('subtitle', 0, 0.8, 0.8, 0.08, '', { page: R, italic: true })]
+    : look === 'colour' ? [colourPage(L, 'accent'), words(L, 'kicker', 'label', 0, 0, 0.8, 0.03, 'Dates', { tone: 'onAccent' }), own_words('title', 0, 0.5, 1, 0.36, '', { page: L, foot: true, tone: 'onAccent', size: 1.15 }), own_words('subtitle', 0, 0.9, 0.9, 0.06, '', { page: L, tone: 'onAccent', italic: true }), wholePage(R)]
+    : look === 'butt' ? [wholePage(L), own_words('title', 0, 0, 1, 0.12, '', { page: R, size: 1.2 }), own_words('subtitle', 0, 0.13, 1, 0.05, '', { page: R }), words(R, 'kicker', 'label', 0, 0.96, 1, 0.04, 'Dates')]
+    : look === 'quiet' ? [colourPage(L, 'soft'), own(L, 0.2, 0, 0.8, 1, [1, 1]), own_words('title', 0.86, 0, 0.12, 0.7, '', { turn: 90, page: R, size: 1.1 }), own_words('subtitle', 0.74, 0, 0.08, 0.6, '', { turn: 90, page: R, tone: 'muted' })]
+    : [own(L, 0.08, 0.06, 0.84, 0.78, [0.5, 0.5]), own_words('title', 0, 0.4, 1, 0.07, '', { align: 'center', page: R, size: 1.2 }), own_words('subtitle', 0, 0.48, 1, 0.05, '', { align: 'center', page: R, italic: true })]));
 
   // ---- chapter opener: one strong photo and a title
   out.push(spread('opener', 'Chapter opener', 1,
@@ -284,6 +327,7 @@ export const EDITION_LAYOUTS: LayoutTemplate[] = DEFS.flatMap(layoutsFor);
 
 export const EDITION_ARRANGEMENTS: Record<string, Arrangement & { base: string }> = Object.fromEntries(DEFS.map((e) => [e.id, {
   base: 'editorial', title: `${e.id}-title`, panoramas: 0,
+  opening: { halfTitle: `${e.id}-halftitle`, titleSpread: `${e.id}-titlespread` },
   spreads: RHYTHM(e.id),
   // Pauses and openers lose their point if repeated; in Grand Tour so do colour pages.
   rare: [`${e.id}-quiet`, `${e.id}-opener`, ...(e.look === 'colour' ? [`${e.id}-diptych`, `${e.id}-story`] : [])],
@@ -293,6 +337,30 @@ export const EDITION_ARRANGEMENTS: Record<string, Arrangement & { base: string }
     imageBorderMm: e.mat?.mm ?? 0, ...(e.mat ? { imageBorderColor: e.mat.color } : {}),
   },
 }]));
+
+/** Covers setup offers for an edition: its own, a photo to the edge, a framed photo, and the title on colour. */
+export function editionCovers(templateId: string): string[] {
+  const own = DEFS.find((e) => e.id === templateId)?.cover;
+  return own ? [...new Set([own, 'cover-feature', 'cover-framed', 'ct-title'])].slice(0, 3) : [];
+}
+
+/** How each edition feels, in a few words: what setup shows beside its preview. */
+export const EDITION_FEELS: Record<string, { words: string[]; line: string }> = {
+  'ed-travel': { words: ['Warm', 'Magazine', 'Confident'], line: 'Like a travel magazine: big photos, a serif headline, room to breathe.' },
+  'ed-quiet': { words: ['Quiet', 'Spacious', 'Precise'], line: 'Calm and spare, after Japanese books: photos placed with care, titles on their side.' },
+  'ed-monograph': { words: ['Gallery', 'Timeless', 'Restrained'], line: 'A photography book from a museum shop: one photo at a time, on white.' },
+  'ed-grandtour': { words: ['Lavish', 'Colourful', 'Coffee-table'], line: 'A luxury coffee-table book: photos edge to edge, one bold colour, a grand title.' },
+  'ed-atelier': { words: ['Fashion', 'Stark', 'Graphic'], line: 'A fashion-house book: hard edges, thin capitals, huge numbers.' },
+  'ed-heritage': { words: ['Collector’s', 'Classic', 'Tactile'], line: 'A collector’s edition: photos mounted on white, on linen-coloured pages.' },
+};
+
+/** What a book is for: setup's first question. It only orders the suggestions. */
+export const BOOK_KINDS: { id: string; name: string; hint: string; suggest: string[] }[] = [
+  { id: 'trip', name: 'A trip', hint: 'Places, days, a journey', suggest: ['ed-grandtour', 'ed-travel', 'ed-quiet'] },
+  { id: 'family', name: 'Family & everyday', hint: 'People, seasons, a year at home', suggest: ['ed-travel', 'ed-heritage', 'ed-monograph'] },
+  { id: 'occasion', name: 'An occasion', hint: 'A wedding, a birthday, a celebration', suggest: ['ed-heritage', 'ed-atelier', 'ed-monograph'] },
+  { id: 'portfolio', name: 'My photography', hint: 'Your best photos, shown as work', suggest: ['ed-monograph', 'ed-atelier', 'ed-quiet'] },
+];
 
 export const EDITION_TEMPLATES: BookTemplate[] = DEFS.map((e) => ({
   id: e.id, name: e.name, category: 'Editions', description: e.description,

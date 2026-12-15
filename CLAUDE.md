@@ -31,7 +31,9 @@ quality. Older templates in `bookTemplates.ts` predate the lab and are not the s
    - No text pages unless asked; words in layouts are suggestions that never print unwritten.
 4. **Then port it to the app** following `src/core/editions.ts`: a type pack, a theme, layouts
    generated from the identity's behaviour, an arrangement (its rhythm, plus `rare` designs for
-   pauses and openers), and a book template with a cover no other template uses. Convert lab type
+   pauses and openers, and an `opening`: a half-title for page 1 and a title spread for pages 2–3),
+   and a book template with a cover no other template uses. Page 1 is always a single right-hand
+   page facing the unprinted inside cover: design two-page titles for pages 2–3, never for page 1. Convert lab type
    sizes with the module's factor (lab pt are for a 240 mm page; the app's for an 8 in page).
 5. **Check it as a real book**, through the export pipeline, not only in tests:
    `npx tsx scripts/render-editions.ts <out-dir> <edition-id>`, then

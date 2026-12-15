@@ -52,6 +52,8 @@ export interface DraftResult {
 type Unit =
   | { kind: 'locked'; s: number; spread: Spread }
   | { kind: 'title'; s: number }
+  /** Pages 2–3 when the book opens on a title spread (see Arrangement.opening). */
+  | { kind: 'titleSpread'; s: number }
   | { kind: 'page'; s: number; side: PageSide }
   | { kind: 'pair'; s: number; hero?: PhotoAsset };
 
@@ -89,11 +91,14 @@ export function generateDraft(doc: BookDocument, assets: PhotoAsset[], settings:
   const nearDuplicatesSet = alternates.length;
 
   // ---- 3. page units
+  // A title spread needs pages 2–3 free, and a book long enough to spare them.
+  const opening = arrangement?.opening && spreadCount >= 5 && !locked.has(0) && !locked.has(1) ? arrangement.opening : undefined;
   const units: Unit[] = [];
   for (let s = 0; s < spreadCount; s++) {
     const l = locked.get(s);
     if (l) units.push({ kind: 'locked', s, spread: l });
     else if (s === 0) units.push({ kind: 'title', s });
+    else if (s === 1 && opening) units.push({ kind: 'titleSpread', s });
     else if (s === spreadCount - 1) units.push({ kind: 'page', s, side: 'left' });
     else units.push({ kind: 'pair', s });
   }
@@ -114,7 +119,7 @@ export function generateDraft(doc: BookDocument, assets: PhotoAsset[], settings:
   }
   const pairs = units.filter((u): u is Extract<Unit, { kind: 'pair' }> => u.kind === 'pair' && !reserved.has(slotKey(u.s, 'left')) && !reserved.has(slotKey(u.s, 'right')));
   const pageSlotsTotal = units.reduce((n, u) => n + (u.kind === 'pair' ? 2 : u.kind === 'page' ? 1 : 0), 0) - reserved.size;
-  const hasTitle = units.some((u) => u.kind === 'title');
+  const hasTitle = units.some((u) => u.kind === 'title' || u.kind === 'titleSpread');
 
   // ---- 4. heroes and budget
   const qualities = reps.map((a) => scores.get(a.id)!.quality).sort((x, y) => x - y);
@@ -164,10 +169,20 @@ export function generateDraft(doc: BookDocument, assets: PhotoAsset[], settings:
   let titlePhoto: PhotoAsset | undefined;
   if (titleWanted) {
     // The title photo is the largest frame on page 1: it must hold up at print resolution.
-    const titleSlot = layoutPage(base, templateOrThrow(titleLayout), 'right', [], {}).find((e) => e.type === 'image')!;
+    const titleSlot = (opening ? layoutPage(base, templateOrThrow(opening.titleSpread), 'spread', [], {}) : layoutPage(base, templateOrThrow(titleLayout), 'right', [], {})).find((e) => e.type === 'image')!;
     const sharpEnough = selected.filter((a) => coverDpi({ w: titleSlot.widthMm, h: titleSlot.heightMm }, a) >= bookSettings.minDpiWarning);
-    const landscapes = sharpEnough.filter((a) => aspectOf(a) >= 1.1);
-    titlePhoto = [...(landscapes.length ? landscapes : sharpEnough)].sort((a, b) => score(b) - score(a))[0];
+    if (opening) {
+      // A title spread's photo usually fills a page: prefer photos shaped like its frame, so little is cropped.
+      // With nothing sharp enough, take the sharpest rather than leave the title spread empty (preflight flags it).
+      const frame = titleSlot.widthMm / titleSlot.heightMm;
+      const fits = (a: PhotoAsset) => Math.abs(Math.log(aspectOf(a) / frame)) < 0.3;
+      const pool = sharpEnough.length ? sharpEnough : [...selected].sort((a, b) => coverDpi({ w: titleSlot.widthMm, h: titleSlot.heightMm }, b) - coverDpi({ w: titleSlot.widthMm, h: titleSlot.heightMm }, a)).slice(0, 5);
+      const shaped = pool.filter(fits);
+      titlePhoto = [...(shaped.length ? shaped : pool)].sort((a, b) => score(b) - score(a))[0];
+    } else {
+      const landscapes = sharpEnough.filter((a) => aspectOf(a) >= 1.1);
+      titlePhoto = [...(landscapes.length ? landscapes : sharpEnough)].sort((a, b) => score(b) - score(a))[0];
+    }
   }
   let flow = chronological(selected.filter((a) => a !== titlePhoto));
   placeHeroes(pairs, heroes, chronological([...flow, ...heroes]));
@@ -278,7 +293,23 @@ export function generateDraft(doc: BookDocument, assets: PhotoAsset[], settings:
     const used: PhotoAsset[] = [];
     const elements: Element[] = [];
     const layout: Spread['layout'] = {};
-    if (u.kind === 'title') {
+    if (u.kind === 'title' && opening) {
+      // Page 1 is a half-title: the book's name alone. The title photo waits for the spread.
+      const t = templateOrThrow(opening.halfTitle);
+      elements.push(...layoutPage(base, t, 'right', [], { title: doc.title, subtitle: doc.subtitle || dateRangeOf(allPlaced) }));
+      layout.right = t.id;
+    } else if (u.kind === 'titleSpread') {
+      const t = templateOrThrow(opening!.titleSpread);
+      if (titlePhoto) used.push(titlePhoto);
+      const made = layoutPage(base, t, 'spread', used, { title: doc.title, subtitle: doc.subtitle || dateRangeOf(allPlaced) });
+      // Too few photos to spare one for the title: the words alone, never an empty frame.
+      for (const el of made) {
+        if (el.type !== 'image') elements.push(el);
+        else if (titlePhoto) elements.push(keepSubjectOutOfGutter(el, titlePhoto, base));
+      }
+      layout.spread = t.id;
+      prevTemplate = t.id;
+    } else if (u.kind === 'title') {
       const t = templateOrThrow(titlePhoto ? titleLayout : 'title-text');
       if (titlePhoto) used.push(titlePhoto);
       elements.push(...layoutPage(base, t, 'right', used, { title: doc.title, subtitle: doc.subtitle || dateRangeOf(allPlaced) }));
@@ -347,7 +378,7 @@ export function generateDraft(doc: BookDocument, assets: PhotoAsset[], settings:
     spreads.push({
       id: newId(),
       locked: false,
-      chapterId: u.kind === 'title' ? undefined : currentChapter,
+      chapterId: u.kind === 'title' || u.kind === 'titleSpread' ? undefined : currentChapter,
       layout,
       provenance: { generatedAt: now, seed: settings.seed, assetIds: used.map((a) => a.id) },
       elements,

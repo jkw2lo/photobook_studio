@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  COVER_INDEX, TEXT_ROLES, addChapter, applyMosaicLayout, nearestWeight, resetTextToStyle, roleLabel, saveTextAsRoleStyle, setTextRole, weightName, applyTemplate, defaultCrop, mirrorCrop, duplicateSpread, editPhotos, photoEdited, plainPhoto, tiltImage, MAX_TILT, effectiveDpi,
-  fitFrameToPhoto, fontFamily, insertSpreadAfter, isPrintable, removeSpread, reorderElement, setFramePhoto,
-  setSpreadChapter, setSpreadLocked, setSurfaceBackground, shuffleSpreadLayout, spreadPagesLabel, templateName, updateElement, isNeutralGrade, fillAreas,
+  COVER_INDEX, TEXT_ROLES, addChapter, nearestWeight, resetTextToStyle, roleLabel, saveTextAsRoleStyle, setTextRole, weightName, defaultCrop, mirrorCrop, duplicateSpread, editPhotos, photoEdited, plainPhoto, tiltImage, MAX_TILT, effectiveDpi,
+  fitFrameToPhoto, fontFamily, insertSpreadAfter, removeSpread, reorderElement, setFramePhoto,
+  setSpreadChapter, setSpreadLocked, setSurfaceBackground, shuffleSpreadLayout, spreadPagesLabel, updateElement, isNeutralGrade, fillAreas,
   MM_PER_PT, TEXT_QUICK_STYLES, textBoxForDirection, findSurface, useAsBackground, applyQuickStyle, estimateTextHeightMm, boldWeight, isBold, type BookDocument, type ImageElement, type TextElement, type TextRole,
 } from '../../core';
 import { thumbUrl } from '../api';
@@ -28,7 +28,7 @@ import { PreflightPanel } from './PreflightPanel';
 import { TextLooksPanel } from './TextLooks';
 import { StickersPanel } from './StickersPanel';
 import { PatternField } from './PatternField';
-import { TemplatePicker } from './TemplatePicker';
+import { LayoutChooser } from './LayoutChooser';
 
 // The right-hand panel. Five sections across the top that never change name, each with its own
 // colour: Layout (the page or poster itself), Photo (the selected photo, and all photos), Text,
@@ -863,8 +863,6 @@ function SpreadPanel() {
   const n = doc.spreads.length;
   const inner = i > 0 && i < n - 1;
   const [seed, setSeed] = useState(1);
-  const imagesOn = (side: 'left' | 'right') =>
-    spread.elements.filter((e) => e.type === 'image' && (side === 'left' ? e.xMm + e.widthMm / 2 < doc.settings.trimWidthMm : e.xMm + e.widthMm / 2 >= doc.settings.trimWidthMm)).length;
 
   return (
     <div className="stack">
@@ -935,23 +933,7 @@ function SpreadPanel() {
 
       {!spread.locked && (
         <>
-          {n > 2 && inner && (
-            <>
-              <div className="section-title">Whole spread</div>
-              <TemplatePicker scope="spread" current={spread.layout?.spread} onPick={(id) => run(`Layout: ${templateName(id)}`, (d) => applyTemplate(d, i, 'spread', id, assets))} />
-            </>
-          )}
-          {(['left', 'right'] as const).filter((side) => isPrintable(i, side, n)).map((side) => (
-            <div key={side}>
-              <div className="section-title">{side === 'left' ? 'Left' : 'Right'} page layout · <span className="muted">{templateName(spread.layout?.[side])}</span></div>
-              <TemplatePicker
-                scope="page" imageCount={imagesOn(side)} current={spread.layout?.[side]}
-                onPick={(id) => run(`Layout: ${templateName(id)}`, (d) => applyTemplate(d, i, side, id, assets))}
-                onMosaic={imagesOn(side) >= 2 ? () => run('Layout: Mosaic', (d) => applyMosaicLayout(d, i, side, assets, Date.now() % 1000)) : undefined}
-              />
-            </div>
-          ))}
-          <p className="muted small">Highlighted layouts fit the number of photos already on the page. Extra photos go back to the library; extra frames start empty.</p>
+          <LayoutChooser key={spread.id} doc={doc} index={i} assets={assets} run={run} />
         </>
       )}
     </div>
