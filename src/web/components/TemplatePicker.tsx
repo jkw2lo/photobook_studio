@@ -1,32 +1,6 @@
-import { MOSAIC_LAYOUT, TEMPLATES, fitInside, type LayoutTemplate } from '../../core';
-import { CollageDiagram } from './CollageControls';
+import { fitInside, type LayoutTemplate } from '../../core';
 
-/** Miniature diagrams of layout templates. */
-export function TemplatePicker({
-  scope, current, onPick, imageCount, onMosaic,
-}: { scope: 'page' | 'spread'; current?: string; onPick: (id: string) => void; imageCount?: number; onMosaic?: () => void }) {
-  const list = TEMPLATES.filter((t) => t.scope === scope && t.special !== 'divider').sort((a, b) => a.imageCount - b.imageCount);
-  return (
-    <div className="template-grid">
-      {onMosaic && (
-        <button className={`template mosaic-option ${current === MOSAIC_LAYOUT ? 'on' : ''}`} title="Mosaic — fits however many photos are on the page, edge to edge" onClick={onMosaic}>
-          <CollageDiagram id="mosaic" /> Mosaic
-        </button>
-      )}
-      {list.map((t) => (
-        <button
-          key={t.id}
-          className={`template ${t.id === current ? 'on' : ''} ${imageCount !== undefined && t.imageCount === imageCount ? 'fits' : ''}`}
-          title={`${t.name} — ${t.imageCount} photo${t.imageCount === 1 ? '' : 's'}`}
-          onClick={() => onPick(t.id)}
-        >
-          <TemplateDiagram t={t} wide={scope === 'spread'} />
-        </button>
-      ))}
-    </div>
-  );
-}
-
+/** A miniature diagram of a layout template (used by the layout chooser and Build your own). */
 export function TemplateDiagram({ t, wide }: { t: LayoutTemplate; wide?: boolean }) {
   const W = wide ? 64 : 32;
   const H = 32;

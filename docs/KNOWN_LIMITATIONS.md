@@ -30,8 +30,12 @@ Honest list of what this version does not do, or does only partly.
 - **Similarity grouping is O(n²)** in photo count: fine for a few thousand photos, not tens of thousands.
 - **Regeneration scopes:** whole book (respects locks) and per-spread layout shuffle only. Chapter-only and photos-only regeneration are not built.
 
+## Book designs
+- **Editions use fixed frames.** The Design Lab sizes frames from each photo (matched heights, balanced rows); in the app, frames come from each edition's layouts and the planner picks the layout whose frames suit the photos best. Results are close to the lab but less finely tuned, and a sparse book can repeat a design.
+- **The title spread needs a sharp photo.** Its photo usually fills a page; when no photo is sharp enough the sharpest is used and preflight flags the resolution.
+- **Setup's first answer is not kept.** "What is this book?" only orders the suggested designs; it is not saved with the book.
+
 ## Editor
-- Single selection only (no multi-select or group alignment).
 - Changing page size or margins does not reflow existing pages; regenerate or re-apply layouts.
 - Undo history lives in memory and is cleared on reload. Saved versions remain in Version history.
 - The library grid isn't virtualized; it stays smooth into the low thousands thanks to `content-visibility`, beyond that untested.

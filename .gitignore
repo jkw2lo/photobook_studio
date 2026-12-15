@@ -9,3 +9,6 @@ fixtures/generated
 
 # Design Lab sample photos are personal: prepared locally, never committed
 design-lab/photos/
+
+# Claude Code worktrees: separate checkouts, never part of this repo
+.claude/worktrees/
