@@ -1,6 +1,6 @@
 # Photobook Studio
 
-A local-first photobook editor: import a folder of photos, get an automatic first draft of the whole book, refine it spread by spread, and export a print-ready PDF. Photos, thumbnails and projects never leave your computer.
+A local-first editor for photobooks and coffee-table books: import a folder of photos, get an automatic first draft of the whole book, refine it spread by spread, and export a print-ready PDF. Photos, thumbnails and projects never leave your computer.
 
 ## Use it in your browser
 
@@ -52,30 +52,57 @@ This writes 21 synthetic trip photos to `fixtures/generated/trip`: mixed orienta
 
 1. **New book** → choose a printer (Lulu, Blurb, or custom), binding, size and style.
 2. **Import** a folder. Originals are referenced in place, never copied or modified. Thumbnails, quality analysis and near-duplicate fingerprints are computed in the background.
-3. **Auto draft** (the Draft tab in the side panel, beside the pages) → choose the page count and style, then **Regenerate** or **Another variation** while you look at the result; you stay on the spread you're viewing, and every regenerate is one undo step. Variations explore layouts widely, so each one changes most spreads even with few photos. The generator picks the best frame of each burst, skips duplicates and hidden photos, always keeps favourites (★), sequences chronologically with day chapters, puts true panoramas across spreads (keeping the subject out of the fold), and gives low-resolution photos small frames.
+3. **Auto draft** (Layout › Draft in the side panel, beside the pages) → choose the page count and style, then **Regenerate** or **Another variation** while you look at the result; you stay on the spread you're viewing, and every regenerate is one undo step. Variations explore layouts widely, so each one changes most spreads even with few photos. The generator picks the best frame of each burst, skips duplicates and hidden photos, always keeps favourites (★), sequences chronologically with day chapters, puts true panoramas across spreads (keeping the subject out of the fold), and gives low-resolution photos small frames.
 4. **Edit:**
    - drag, resize (Shift keeps the ratio) and rotate (Shift snaps to 15°) photos, with snapping to margins, centre lines and other photos (hold Alt to turn snapping off);
    - double-click a photo to crop it: drag to reposition, scroll or pinch to zoom around the pointer, drag the photo's corner handles to resize it, arrow keys to nudge, Enter (or double-click) when done. A floating toolbar has the zoom slider, Fill/Fit, Reset and the live print DPI; a rule-of-thirds grid helps framing. Double-click text to edit it;
    - drag a library photo onto a frame to replace it, or onto empty space to add it; "Swap with…" swaps photos between frames, even across spreads;
-   - lay out a page or spread from a template, shuffle a spread's layout, lock spreads, add, duplicate, delete or reorder spreads (drag in the filmstrip), and assign chapters;
+   - lay out a page or spread (Layout › Page): click a layout to preview it on the spread with its own photos, then **Apply to the left page**, **Apply to the right page** or **Apply to the whole spread**. Also shuffle a spread's layout, lock spreads, add, duplicate, delete or reorder spreads (drag in the filmstrip), and assign chapters. A label above each page on the canvas says which page is left and which is right;
+   - **right-click a photo** for a ring of edits around the pointer (crop, rotate, colour, cut out, reuse, fill, arrange, remove) beside the usual menu; arrow keys and Enter work it too;
+   - **mirror or flip** a photo (Photo › Crop, or the ring): exactly what was showing, mirrored, hand-made cuts included;
+   - **level a photo** (Photo › Crop, or while cropping): **Draw the horizon** along anything that should be level or upright, or use the slider (up to 45°, `[` and `]` for half a degree). The photo zooms just enough to keep filling its frame. **Turn left / right** turns it a quarter inside its frame;
+   - **Photo › Colour** works on the selected photo, and says so; switch it to the spread or the whole book when that's what you want. Looks are shown on the photo itself; **Over photo** lays a gradient on it, **Two-tone** swaps its colours for two; sliders cover light, colour, sharpness and vignette; **Hold for before** shows it without. **Copy look** and **Paste look** (⌥⌘C / ⌥⌘V) carry all that to other photos;
+   - **Turn it into art** (Photo › Colour): redraws the photo as cut paper, a screen print, linocut, halftone, engraving or ink sketch; as an abstract (colour field, facets, blocks, sliced, mirrored); or painted. Print-style ones use your book's colours or a set of inks. Works for one photo, a spread or the whole book, and prints as it shows;
+   - **Photo › Effects:** border, soft shadow, soft edges and opacity, for one photo or several;
+   - **Save edited photo** keeps a photo as it looks on the page (crop, level, cut-out, flip, colour) as a new one under **Saved edits** in every project's library. Drag it onto a page, add it, or download it. It's saved at the original's resolution, without its location;
+   - **rulers and guides** (the arrow beside the guides button; R and G): drag guides out of the rulers, on one spread or all of them, and divide pages into thirds, columns or a grid. Photos snap to them while you move or resize. Nothing here prints;
    - undo/redo with ⌘Z / ⇧⌘Z, nudge with the arrow keys, ⌘D duplicates, L locks.
-5. **Cover** (first item in the filmstrip): back · spine · front, sized from the printer preset and page count. Three layouts (photo + title band, framed photo, wraparound photo); spine text appears only when the book is thick enough. The spine follows page-count changes automatically and the front cover stays aligned. Enter exact numbers from your printer's calculator in the Cover panel when the preset only has an estimate (Blurb).
-6. **Preflight** tab: low DPI, photos stopping inside the bleed, text near the trim or binding, inside covers, missing originals. Click an issue to jump to it.
+5. **Cover** (first item in the filmstrip): back · spine · front, sized from the printer preset and page count. Forty-eight designs, previewed with your own photos: twenty-two coffee-table ones dress the whole case, spine and back included (cloth with a photo set in, a belly band, screen prints, colour charts), and the rest design the front; spine text appears only when the book is thick enough. The spine follows page-count changes automatically and the front cover stays aligned. Enter exact numbers from your printer's calculator in the Cover panel when the preset only has an estimate (Blurb). **Fill the cover** puts a photo or a colour edge to edge on the front, back, spine or whole cover, and keeps it fitted when the spine changes; **Snap to fit** does the same for any photo on it. Spine text can read up or down, sit at the top, middle or bottom, and change size and colour.
+6. **Print › Preflight**: low DPI, photos stopping inside the bleed, text near the trim or binding, inside covers, missing originals. Click an issue to jump to it.
 7. **Export PDFs:** an interior PDF (one page per book page, trim + bleed, bleed at the spine or not per printer) and a one-page cover PDF (back + spine + front + wrap), both with TrimBox/BleedBox, both re-opened and verified automatically.
 
-The **Preview** pane at the bottom of the library shows the photo you click (or select on a page) larger, with its date, size, favourite/hide buttons and a link to where it's used.
+The **Preview** pane at the bottom of the library shows the photo you click (or select on a page) larger, with its date, size, favourite/hide buttons and a link to where it's used. Click the preview to see the photo full-screen. Drag the library's right edge to make it wider (double-click the edge to reset), and pick **S / M / L** beside the photo count for smaller or larger photos; both are remembered on this computer.
 
-Autosave runs about 0.6 s after every edit. Version history in the **Book** tab restores any of the last 50 saves.
+Autosave runs about 0.6 s after every edit. **Print › Versions** restores any of the last 50 saves.
 
 ## Book templates and page designs
 
-**Book templates** (Draft tab): Travel journal, Wedding album, First year, Family yearbook, Year in review, Field notes and Portfolio. Each one sets the whole book's layout style, type pack, paper and ink colours, cover and colour grade, and drafts the book from your photos. It also adds:
+**Editions** come first: six complete book designs (Editorial Travel, Japanese Quiet, Fine Art Monograph, Grand Tour, Atelier and Heritage Edition) that were designed, reviewed and refined in the **Design Lab** (`design-lab/`, `docs/DESIGN_LAB.md`) before being added to the app. New themes and templates follow the same route; see `CLAUDE.md`.
 
-- a front spread after the title page (contents plus an introduction or dedication);
-- a chapter opener page at the start of every chapter (day);
-- a closing spread (notes or a quote, then "The end" or a colophon).
+**Guided setup.** A new project opens in a short questionnaire, one question per screen: photos, what the book is for, how it should feel (the six Editions, with the best two for your book marked), a colour made for that design, how much writing, a cover made for that design (with your title on it), and how long. A review screen lists your answers, each with a Change link. Every answer is previewed with your own photos, the whole book at a time, and nothing is made until **Create my book**. The full library of designs, every theme, every cover, captions and text pages are each one click away; skip it at any point. Posters get a shorter version.
 
-Locked spreads are kept. Regenerating the draft keeps the template's pages and whatever you typed on them. Plain drafts can also start each chapter on its own page: tick **Chapter pages** in Auto draft.
+**Book templates** (Layout › Templates): thirty-five designs. First come the six **Editions** (see above). Then the coffee-table designs, each a complete art direction with its own type, colours, grid, page numbers, title page and cover: Swiss, Tabloid, Riviera, Cinema, Tokyo, XXL, Modular, Catalogue, Monograph, Print studio and Colour field. Then the rest, from Just photos and Fine line to Coastline (a travel-magazine feature), Casa (interiors), Black tie (fashion), Instant prints and Film roll. **Change…** (or **Browse templates**) opens the same questionnaire as a new book, starting at the design: the Editions first, the whole library one click away, everything shown on your photos with its cover and spreads. Every template has its own cover and its own short sequence of spreads, with facing pages designed together; the draft follows that order, and steps off it only where your photos' shapes need it. A template is a starting point made of parts you can change separately afterwards:
+
+- **Theme:** sixty sets of colours, type and (optionally) a photo tint; each Edition offers four made for it. Changes in place: pages keep their layout, and colour pages and colour covers follow the new colours.
+- **Page decorations:** tape, instant-print borders, arches, corners, page frames, colour panels, sprocket holes, patterns. On or off.
+- **Cover** and **layout style**.
+- **Some photos as art** (Print studio and Colour field, or any mix you build): every few spreads, one photo becomes a screen print, a colour field or another effect. Part of Decorations, so it comes off with them.
+- **Places for headlines and captions:** many pages leave room for words, with suggestions in pale type. Double-click one to write your own. Any you leave alone are hidden in Preview and never print. Turn them off in the panel, or with **Photos only** in the guided setup.
+- **Captions:** none, dates, or a spot to write your own (preflight points out any you leave unwritten).
+- **Text pages:** none unless you ask. Add contents, a dedication, an introduction, chapter pages, notes and so on one at a time.
+
+The panel lists every text page in the book, wherever it came from. Remove one, or all of them: their space goes to photos and the other pages stay as they are. A spread with nothing left is dropped, if your printer's minimum allows. Switching templates keeps your choice of text pages and takes everything else from the new one; **Remove** takes the template off completely.
+
+**Build your own** (top of the template list, or **Customise** on any template) puts every feature on its own switch, with the book previewed beside it:
+
+- **Kinds of page:** full-page photos, photos across two pages, one photo with white space, two or three to a page, grids, mosaics, tilted prints. Each is off, some or lots, and the draft deals its pages out in those proportions.
+- **Space:** airy, balanced or edge to edge.
+- **Writing:** none, dates, short (a line under photos) or long (some pages with a paragraph), plus any text pages. What you write stays with its photo when you regenerate.
+- **Photo finish and page extras:** rounded, arches, tape, instant prints, corners, white borders; a thin frame, colour panels, sprocket holes, some black-and-white pages, a pattern.
+
+Give it a name and **Save** to use it in any book, under **Your templates**.
+
+Locked spreads are kept. Regenerating the draft keeps the template's pages and whatever you typed on them. When there are too few photos, the book gets shorter, or has blank pages at the printer's minimum. Plain drafts can also start each chapter on its own page: tick **Chapter pages** in Auto draft.
 
 **Page designs** (spread panel) add ready-made pages, on a new spread after the current one or on its left or right page:
 
@@ -107,9 +134,9 @@ Auto collage lives in the Poster side panel, next to the sheet, so every change 
 
 **Photo cut-outs.** In the photo panel, **Cut-out → Shape** cuts a photo to a circle, arch, heart, star, hexagon, blob, scallop, seal…, and **Cut-out → Text** fills a word with the photo (any bundled font and weight). In collages, **Photo shape** (under Layout) cuts every photo at once. A hand-picked cut-out on a poster is kept when you Arrange.
 
-**Text effects.** Gradient letters (two colours, any direction), **Curve** (arch or smile, one line), an outline, a hard drop shadow, and rounded corners on the text background. All of them print exactly as shown.
+**Text effects.** Gradient letters (Text › Edit: two or three colours, any direction or from the middle, across the words themselves), **Curve** (arch or smile, one line), an outline, a hard drop shadow, and rounded corners on the text background. All of them print exactly as shown.
 
-**Colour grade.** Under **Colour grade**: Original, Warm, Cool, Vivid, Bright, Matte, Film, Vintage, Black & white and Sepia, plus Brightness, Contrast, Saturation, Warmth and Fade sliders. The grade applies to every photo and the background image (not to text or shapes), in the editor and in the PDF, using the same colour maths in both.
+**Colour grade.** Under **Colour grade**: Original, Warm, Cool, Vivid, Bright, Matte, Film, Vintage, Black & white, Sepia, Noir, Golden hour, Dusk, Dreamy and Blue ink, plus the same gradients and sliders as a single photo. The grade applies to every photo and the background image (not to text or shapes), in the editor and in the PDF, using the same colour maths in both.
 
 **Pin** a photo (right-click it, press **P**, or use the photo panel) to keep it exactly where it is, at the size and crop you gave it: Arrange and Shuffle fill in around it. **Keep crop** lets the layout move a photo but keeps its crop, zoom, fit, border and cut-out, and keeps it on the sheet. **Keep rotation** does the same for its tilt. Locked photos behave like pinned ones. Text you add to a poster, and wording you type into the title, is kept through every re-flow and regenerate. Spacing, border (edge-to-edge into the bleed, or a margin), title position and background re-flow the photos already on the sheet. Posters warn below 150 DPI (they're seen from further away than book pages). Export is one verified PDF with bleed.
 
@@ -121,14 +148,14 @@ For books, the **Collage** style builds every multi-photo page as a mosaic, and 
 - **Groups.** **Group** (⌘G) makes items select, move and align as one. Banners from the palette and templates come grouped with their text. **Ungroup** is ⇧⌘G. Clicking a grouped item again selects just that item, to edit it.
 - **Align and distribute.** Line items up by left, centre, right, top, middle or bottom edge, either to each other or to the page (a single item aligns to its page). With three or more items, space them evenly across or down.
 - **Layers.** At the foot of the side panel: everything on the page, top first. Click to select (Shift adds), move items up or down a layer, and lock or unlock them.
-- **Per-photo adjustments.** In the photo panel, **Adjust** has Auto-enhance (fixes exposure, adds a little contrast and colour, neutralises a colour cast), Black & white, and brightness, contrast, saturation, warmth and fade sliders. These apply before the poster's colour grade, the same way in the editor and the PDF. On posters they follow the photo through Arrange, and through swaps everywhere.
+- **Per-photo adjustments.** In the photo panel, **Colour** has Auto-enhance (fixes exposure, adds a little contrast and colour, neutralises a colour cast), Black & white, gradients, and sliders for light, colour and finish. These apply before the poster's colour grade, the same way in the editor and the PDF. On posters they follow the photo through Arrange, and through swaps everywhere.
 - **Back cover and spine.** In the cover panel, **Add back-cover text** puts a blurb on the back, on a paper panel over a wraparound photo. **Spine** adds or updates a title reading top to bottom, sized to the spine. It is only offered when the printer allows spine text for this page count.
 - **Image export for posters.** The export dialog adds **Image**: JPEG or PNG at screen size (about 2400 px), 150 DPI or 300 DPI. The image is cropped to the trim and rendered from the verified print PDF by macOS.
 - **Out-of-date server.** When the app was updated but the server is still running old code, the banner now offers **Restart server now** (for servers started by the launcher or `npm start`). The server rebuilds if needed, restarts itself and the page reloads.
 
 ## Opacity and deleting projects
 
-- **Opacity for everything.** Photos (Photo tab), text (Effects tab, covering the whole box: letters, background, outline and shadow), shapes, maps and calendars all have an Opacity slider. Select several items to fade them all at once. It prints the same way in the PDF.
+- **Opacity for everything.** Photos (Photo › Effects), text (Text › Effects, covering the whole box: letters, background, outline and shadow), shapes, maps and calendars all have an Opacity slider. Select several items to fade them all at once. It prints the same way in the PDF.
 - **Deleting a book or poster.** Hover a card on the home page and click its bin icon. It moves to **Recently deleted**, and the Undo bar can bring it straight back. From Recently deleted you can **Restore** it, or **Delete for good**, which removes its pages and history and drops photos no other book uses from the library. Anything still there after 30 days is removed automatically. Your original photo files are never touched.
 
 ## Sharing a web flipbook
@@ -155,21 +182,24 @@ Photobook Studio only reads the shelf. Apart from **Create it**, it never writes
 
 ## The side panel
 
-- **Edit tab** (named after what is selected: Poster, Spread, Cover, Photo, Text, Shape, Calendar or Selection) changes things already on the page. Each kind of item has small sub-tabs:
-  - **Photo:** Photo (pin, fit, crop, swap), Adjust, Cut-out (shape, text or map, plus border), Position.
-  - **Text:** Text (words, quick styles, font and size), Effects (background, gradient, curve, outline, shadow), Position.
-  - **Shapes and calendars:** their settings, and Position.
-  - **Poster:** Collage (Auto collage and layout), Templates, and Sheet (size, background, background image, colour grade).
-- **Add tab** puts new things on the page you're on: Text (your text styles and quick styles), Shapes (shapes, banners, lines, icons), Calendar, Map, and, in books, Pages (contents, quotes, openers…). Text lands near the bottom of the page; everything else lands in the middle. The new item is selected so you can style it straight away.
-- **Map outlines as a background:** in Add → Map, choose **Background** to place a large, faint outline behind the photos. It stays behind them when you Arrange. **Sticker** puts a smaller outline on top. Any shape can be moved behind or in front of the photos with **Behind the photos** in its panel.
+Five sections run across the top, and each one's tools sit on binder tabs below it. Selecting something on the page jumps to its controls; clicking away takes you back to where you were.
+
+- **Layout:** the page or poster itself. Books: Page or Cover (layouts, chapter, background), Draft, Templates, Style (preset, margins, spacing, paper). Posters: Collage, Templates, Background, Sheet (size and orientation).
+- **Photo:** Crop (pin, fit, crop, level, turn, flip, swap), Colour (for the photo, the spread, or the whole book or poster), Effects (border, shadow, soft edges, opacity), Cut-out (by hand, shape, text or map) and Position.
+- **Text:** Add (your text styles and quick styles), Looks (finished title treatments), Edit (words, font, size, colour or gradient), Effects (background, curve, outline, shadow), Position, and Type (type packs and text styles for the whole project).
+- **Elements:** Shapes (shapes, banners, lines, icons), Stickers, Calendar, Map and, in books, Pages (contents, quotes, openers…). With a shape, calendar or map selected, or several different things, a **Selected** tab appears first.
+- **Print:** Preflight, Setup (printer, size, bleed, resolution) and Versions.
+
+New items land on the page you're on: text near the bottom, everything else in the middle. The new item is selected so you can style it straight away.
+- **Map outlines as a background:** in Elements › Map, choose **Background** to place a large, faint outline behind the photos. It stays behind them when you Arrange. **Sticker** puts a smaller outline on top. Any shape can be moved behind or in front of the photos with **Behind the photos** in its panel.
 
 ## Preview, clean-up, calendars and maps
 
 - **Preview** (top bar) opens a full-screen flip-through. The front cover is closed, each spread turns with a real page-turn animation, and the back cover comes last. There are no guides, handles or bleed. Use the arrow keys, click a page, or drag the slider. Esc closes it. Posters show the trimmed sheet.
 - **Clean up** (library) shows near-identical shots side by side, with the sharpest, best-exposed one starred as the keeper (favourites always win). It also lists blurry or badly exposed photos, and exact duplicates. Click a photo to keep or hide it, then apply. Hidden photos are left out of drafts, but stay in the library (Hidden filter) and on any page they're on.
 - **Spacing guides.** While dragging, items snap to the same gap as their neighbours, or exactly midway between two of them. Pink markers show the matching gaps in mm. While resizing, items snap to another item's width or height. Hold Alt to drag freely.
-- **Calendars.** Under Design elements → Calendar, **Trip weeks** shows only the weeks a trip covers (a week and a half, not the whole month); **Whole month** shows the full month. The days you took photos are marked. In the calendar panel you can change the dates, toggle marked days, set the title, weekdays and week start, and pick the font, colours and mark style: circle, ring, square, heart, star, highlighter, dot, underline, or crossed off. Page designs add **Trip calendar** and **Year at a glance** (twelve small months). The **12 months** poster template puts each month's best photo, pinned, above that month's calendar.
-- **Map outlines.** Under Design elements → Map, pick a country or territory (Hong Kong, Macao, Singapore, Portugal…), suggested from your photos' GPS. You get its outline as a sticker, either outlined or filled, to lay over photos from there. In the photo panel, **Cut-out → Map** fills that outline with a photo. Outlines come from bundled Natural Earth data (public domain, via the `world-atlas` package), so nothing is fetched online. Far-off islands are left out so the main area fills the frame. Cities aren't included.
+- **Calendars.** Under Elements › Calendar, **Trip weeks** shows only the weeks a trip covers (a week and a half, not the whole month); **Whole month** shows the full month. The days you took photos are marked. In the calendar panel you can change the dates, toggle marked days, set the title, weekdays and week start, and pick the font, colours and mark style: circle, ring, square, heart, star, highlighter, dot, underline, or crossed off. Page designs add **Trip calendar** and **Year at a glance** (twelve small months). The **12 months** poster template puts each month's best photo, pinned, above that month's calendar.
+- **Map outlines.** Under Elements › Map, pick a country or territory (Hong Kong, Macao, Singapore, Portugal…), suggested from your photos' GPS. You get its outline as a sticker, either outlined or filled, to lay over photos from there. In the photo panel, **Cut-out → Map** fills that outline with a photo. Outlines come from bundled Natural Earth data (public domain, via the `world-atlas` package), so nothing is fetched online. Far-off islands are left out so the main area fills the frame. Cities aren't included.
 
 ## Printer presets
 
@@ -185,7 +215,7 @@ Sources are cited in [src/core/printers.ts](src/core/printers.ts). The printer's
 
 ## Type packs
 
-Instead of picking fonts one at a time, choose a **type pack** in the Book tab: Classic, Modern minimal, Editorial, Bold magazine, Gallery, Documentary, Romantic, Retro, Journal or Scrapbook. Each pack styles seven text roles — **Title, Subtitle, Heading, Body, Caption, Quote, Label** — with font, weight, size, letter spacing, all-caps and tone (normal or muted).
+Instead of picking fonts one at a time, choose a **type pack** in Text › Type: Classic, Modern minimal, Editorial, Bold magazine, Gallery, Documentary, Romantic, Retro, Journal or Scrapbook. Each pack styles seven text roles — **Title, Subtitle, Heading, Body, Caption, Quote, Label** — with font, weight, size, letter spacing, all-caps and tone (normal or muted).
 
 - Text follows its role's style, so switching packs restyles the whole book (pages, cover and posters) in one step. Sizes keep their proportion, so a big poster title stays big.
 - **Customize text styles…** edits a role for the whole book.
@@ -226,8 +256,10 @@ npm run test:e2e
 | `tests/projects.test.ts` | Recently deleted → restore → delete for good, with unused photos (and only those) removed and originals untouched; element opacity; every calendar mark style in its cell and in the PDF |
 | `tests/extras.test.ts` | Trip calendars show only their weeks (across months too), months only their days, photo days marked; calendar page designs and the 12-month poster; equal-gap, midway and size snapping; clean-up keepers, blurry and duplicate photos; map outlines (main area only, undistorted), GPS place suggestions, and calendars and map stickers in the PDF |
 | `tests/editing.test.ts` | Grouping, aligning (to each other, to the page, groups as one unit), distributing, moving, duplicating and reordering several items; box selection; banners grouped with text; per-photo adjustments chained with the grade, auto-enhance, adjustments following photos through Arrange and swaps; back-cover blurb and spine text; restart endpoint guards; poster JPEG/PNG export size, format and DPI |
-| `tests/book-templates.test.ts` | Every page design lands inside the page on either side, replaces only its page and follows the book's styles; contents list chapters with correct page numbers through inserts and removals; every book template makes a complete printable book with front matter, themed openers, closing pages, contents, cover and colours; undated photos get no opener; locked spreads kept |
+| `tests/book-templates.test.ts` | Every page design lands inside the page on either side, replaces only its page and follows the book's styles; contents list chapters with correct page numbers through inserts and removals; every book template has its own spreads and cover, fits every page size and makes a complete printable book with front matter, themed openers, closing pages, contents, cover and colours; undated photos get no opener; locked spreads kept |
+| `tests/art.test.ts` | Every photo effect redraws the same way each time, keeps size and transparency, and prints as it shows; template effects and cover cloth come off cleanly; coffee-table covers keep a readable spine |
 | `tests/design.test.ts` | Keep rotation; shape library paths stay in their box and scale; banners come with text; shape and text cut-outs (server text outlines); arched text geometry; grade presets; every template places text, decorations and photos inside its area and survives Arrange; PDF draws gradients, cut-outs, curved and outlined text, and graded photos |
+| `tests/photo-looks.test.ts` | Levelled photos always fill their frame; turning and mirroring agree with the page view, down to the exported pixels; highlights and shadows never reverse tones; gradients, vignettes, soft edges and shadows |
 | `tests/text-style.test.ts` | Quick styles use bundled fonts, scale with the sheet and grow the box; reset clears italics; PDFs embed italic fonts and semi-transparent text backgrounds |
 | `tests/typography.test.ts` | Packs restyle linked text (cover included), keep custom text, carry caps/tracking, keep scaled sizes in proportion; role edits, reset, "use for all"; muted colours follow the book; v2 → v3 migration moves nothing |
 | `tests/scale.test.ts` | 500-photo import with API latency sampled throughout; 60-page draft from 500 photos (needs `npm run fixtures -- 500`) |

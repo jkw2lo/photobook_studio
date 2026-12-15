@@ -1,24 +1,34 @@
 import PDFDocument from 'pdfkit';
 import { PDFDocument as PdfLibDocument, PDFName, PDFArray, PDFNumber } from 'pdf-lib';
 import {
-  COVER_INDEX, archGeometry, calendarLayout, calendarMark, elementOpacity, mapPath, backgroundFrame, coverGeometry, geometryFor, gradeChainKey, gradeChainMatrix, gradientLine, isNeutralChain, maskPath, pointOnArch, shapePath, posterGeometry, elementBounds, elementPlacement, fontFilePath, intersects, mmToInch, mmToPt, nearestWeight,
+  COVER_INDEX, archGeometry, displayText, textLayers, gradeHex, gradeSurfaceColours, pageGrades, patternPath, type SurfacePattern, calendarLayout, calendarMark, elementOpacity, mapPath, backgroundFrame, coverGeometry, geometryFor, gradeChainKey, gradientLine, gradientStops, innerBox, maskPath, pointOnArch, shapePath, posterGeometry, elementBounds, fontFilePath, intersects, mmToPt, nearestWeight,
   pageNumberRect, preflight, printablePages, roleStyle, type BleedMode, type BookDocument, type Element, type ImageElement,
-  type CalendarElement, type ColorGrade, type Gradient, type PhotoAsset, type PreflightIssue, type Rect, type ShapeElement, type Spread, type TextElement,
+  type CalendarElement, type ColorGrade, type PhotoAsset, type Gradient, type PreflightIssue, type Rect, type ShapeElement, type Spread, type TextElement,
 } from '../core';
 
 // Print export. Geometry comes from core (same functions the editor preview uses); this module only
 // translates millimetres to points and pixels. Every export is re-opened and verified afterwards.
 //
 // Shared by the local server (src/server/pdf.ts: sharp + files) and the web version (a worker:
-// canvas + memory). Each side supplies a `PdfEnv`: how to read font files, how to cut a photo to
-// its printed size, and where the bytes go. Imports nothing from Node: `pdfkit` resolves to its
-// Node build on the server and its browser build in the web bundle.
+// canvas + memory). Each side supplies a `PdfEnv`: how to read font files, how to make a frame's
+// photo at the printed resolution (and, where it can, a photo's soft shadow), and where the bytes go.
+// Imports nothing from Node: `pdfkit` resolves to its Node build on the server and its browser build
+// in the web bundle.
 
-const TARGET_DPI = 300;
+/** How photos are embedded. 'best' (the default): up to 300 DPI, near-lossless; 'good': 220 DPI;
+ * 'share': 150 DPI and stronger compression — a small file for sending, still fine on screen. */
+export type ExportQuality = 'share' | 'good' | 'best';
+const QUALITY: Record<ExportQuality, { dpi: number; jpeg: number; subsampling: '4:4:4' | '4:2:0' }> = {
+  share: { dpi: 150, jpeg: 74, subsampling: '4:2:0' },
+  good: { dpi: 220, jpeg: 86, subsampling: '4:2:0' },
+  best: { dpi: 300, jpeg: 95, subsampling: '4:4:4' },
+};
 
 export interface ExportOptions {
   /** Overrides the book's printer setting. 'all': bleed on all four sides; 'outer': none at the spine. */
   bleedMode?: BleedMode;
+  /** Photo resolution and compression (default 'best'). */
+  quality?: ExportQuality;
 }
 
 export interface ExportVerification {
@@ -43,26 +53,26 @@ export interface RenderedBook extends Rendered {
   bleedMode: BleedMode;
 }
 
-/** The part of a photo to embed, in pixels of the EXIF-oriented original, and its output size. */
-export interface ImageCut {
-  left: number;
-  top: number;
-  width: number;
-  height: number;
-  /** Output size: 300 DPI at the printed size, never more than the source. */
-  outWidth: number;
-  outHeight: number;
-  /** Colour grade rgb' = M·rgb + o (o in 0–1), or null when neutral. */
-  grade: { m: number[]; o: number[] } | null;
-  /** Keep transparency (PNG with alpha); otherwise flattened on white and JPEG-encoded. */
-  cutout: boolean;
+/** How a photo is encoded: JPEG quality and chroma subsampling, from the export's quality preset. */
+export interface PhotoEncoding {
+  jpeg: number;
+  subsampling: '4:4:4' | '4:2:0';
 }
 
 export interface PdfEnv<A extends { asset: PhotoAsset }> {
   /** Bytes of a bundled font file (a path from core's fontFilePath). */
   font(file: string): Promise<Uint8Array>;
-  /** The encoded image (JPEG, or PNG for cutouts) for one placement. */
-  image(entry: A, cut: ImageCut): Promise<Uint8Array>;
+  /**
+   * A frame's photo, ready to place: JPEG, or PNG when parts of it are see-through (a PDF soft mask).
+   * `pxPerMm` is the target resolution (never upsample); `chain` the grades to apply, in order.
+   * `dest` is where it goes in the frame's inner box (mm). Null when there is nothing to draw.
+   */
+  photo(el: ImageElement, entry: A, pxPerMm: number, chain: (ColorGrade | undefined)[], enc: PhotoEncoding): Promise<{ bytes: Uint8Array; dest: Rect } | null>;
+  /**
+   * A photo's soft shadow as a PNG (PDF has no blur), and where it goes in the frame's own
+   * coordinates (mm, may extend beyond the frame). Optional: without it, shadows are left out.
+   */
+  photoShadow?(el: ImageElement, entry: A | undefined): Promise<{ bytes: Uint8Array; rect: Rect } | null>;
   /** Most images kept for reuse within one file (default: all). */
   imageCacheLimit?: number;
 }
@@ -84,12 +94,19 @@ class PdfWriter<A extends { asset: PhotoAsset }> {
   readonly pdf: PDFKit.PDFDocument;
   private readonly done: Promise<void>;
   private readonly fonts = new Set<string>();
-  private readonly imageCache = new Map<string, Uint8Array>();
+  private readonly imageCache = new Map<string, { buf: Uint8Array; dest: Rect }>();
   readonly overflow: { elementId: string; label: string; spreadIndex: number }[] = [];
   /** Opacity of the element being drawn. */
   private alpha = 1;
+  /** Grade of the page / spread / cover being drawn (between each photo's own and the document's). */
+  private surfaceGrade?: ColorGrade;
+  /** The grades that colour the whole page being drawn — the only ones its background photo takes. */
+  private wholePage: ColorGrade[] = [];
 
-  constructor(title: string, private readonly assets: Map<string, A>, private readonly env: PdfEnv<A>, private readonly out: PdfOutput, private readonly grade?: ColorGrade) {
+  private readonly q: (typeof QUALITY)[ExportQuality];
+
+  constructor(title: string, private readonly assets: Map<string, A>, private readonly env: PdfEnv<A>, private readonly out: PdfOutput, private readonly grade?: ColorGrade, quality: ExportQuality = 'best') {
+    this.q = QUALITY[quality];
     this.pdf = new PDFDocument({ autoFirstPage: false, compress: true, info: { Title: title, Creator: 'Photobook Studio', Producer: 'Photobook Studio (PDFKit)' } });
     this.done = new Promise((res, rej) => {
       this.pdf.on('data', (chunk: Uint8Array) => out.write(chunk));
@@ -122,11 +139,38 @@ class PdfWriter<A extends { asset: PhotoAsset }> {
     pdf.rect(0, 0, mmToPt(spec.pageW), H).fill(background);
   }
 
-  /** Draw the elements of a surface that touch `area` (surface coordinates), offset by its origin. */
-  async elements(elements: Element[], area: Rect, spreadIndex: number, label: string) {
+  /**
+   * A whole surface in `area`: its background photo, then its pattern, then its elements (so the
+   * pattern accents the background and never covers the photos or type).
+   */
+  async surface(surface: Spread, g: { width: number; height: number; bleed: number }, area: Rect, spreadIndex: number, label: string) {
+    const bg = backgroundFrame(surface, g);
+    if (bg) await this.elements([bg], area, spreadIndex, label, surface.grade);
+    if (surface.pattern) this.pattern(surface.pattern, { x: -g.bleed, y: -g.bleed, w: g.width + 2 * g.bleed, h: g.height + 2 * g.bleed }, area);
+    await this.elements(surface.elements, area, spreadIndex, label, surface.grade);
+  }
+
+  /** A background pattern: core's path (surface-local mm), filled with its colour or gradient. */
+  private pattern(p: SurfacePattern, s: Rect, area: Rect) {
     const { pdf } = this;
+    const d = mapPath(patternPath(p, s, area), (x, y) => [mmToPt(x), mmToPt(y)]);
+    if (!d) return;
+    pdf.save();
+    pdf.translate(mmToPt(s.x - area.x), mmToPt(s.y - area.y));
+    pdf.fillOpacity(p.opacity);
+    pdf.path(d).fill(p.gradient ? this.gradient(p.gradient, mmToPt(s.w), mmToPt(s.h)) : p.color, 'non-zero');
+    pdf.restore();
+  }
+
+  /** Draw the elements of a surface that touch `area` (surface coordinates), offset by its origin. */
+  async elements(elements: Element[], area: Rect, spreadIndex: number, label: string, surfaceGrade?: ColorGrade) {
+    const { pdf } = this;
+    this.surfaceGrade = surfaceGrade;
+    this.wholePage = pageGrades([surfaceGrade, this.grade]);
     for (const el of elements) {
       if (!intersects(elementBounds(el), area)) continue;
+      // Words the layout suggested, not yet typed over.
+      if (el.type === 'text' && el.placeholder) continue;
       pdf.save();
       // Element frame: translate to its centre, rotate, then work in element-local mm (top-left origin).
       pdf.translate(mmToPt(el.xMm + el.widthMm / 2 - area.x), mmToPt(el.yMm + el.heightMm / 2 - area.y));
@@ -146,10 +190,15 @@ class PdfWriter<A extends { asset: PhotoAsset }> {
     }
   }
 
-  /** A gradient fill across a w × h box (points), CSS angle semantics. */
-  private gradient(g: Gradient, w: number, h: number) {
+  /** A gradient fill across a w × h box (points) at (x, y), as CSS draws it. */
+  private gradient(g: Gradient, w: number, h: number, x = 0, y = 0) {
     const l = gradientLine(g.angleDeg, w, h);
-    return this.pdf.linearGradient(l.x1, l.y1, l.x2, l.y2).stop(0, g.from).stop(1, g.to);
+    const fill = g.radial
+      // A circle stretched to the ellipse through the box's corners.
+      ? (this.pdf.radialGradient(0, 0, 0, 0, 0, 1) as unknown as PDFKit.PDFGradient & { setTransform(...m: number[]): PDFKit.PDFGradient }).setTransform(w * Math.SQRT1_2, 0, 0, h * Math.SQRT1_2, x + w / 2, y + h / 2)
+      : this.pdf.linearGradient(x + l.x1, y + l.y1, x + l.x2, y + l.y2);
+    for (const s of gradientStops(g)) fill.stop(s.at, s.color);
+    return fill;
   }
 
   /** Same layout and marks as the editor; text baseline at centre + 0.35 × size, as there. */
@@ -186,6 +235,20 @@ class PdfWriter<A extends { asset: PhotoAsset }> {
     const p = shapePath(el, w, h);
     const rule = p.evenOdd ? 'even-odd' : 'non-zero';
     const d = p.d;
+    // Sticker effects behind the shape (core's textLayers, as for text and in the editor).
+    for (const layer of textLayers(el)) {
+      pdf.save();
+      pdf.translate(mmToPt(layer.dxMm), mmToPt(layer.dyMm));
+      const a = layer.opacity * el.opacity;
+      pdf.lineJoin('round');
+      if (layer.blurMm > 0) {
+        for (const k of [1, 0.75, 0.5, 0.3]) pdf.path(d).lineWidth(mmToPt(Math.max(0.05, layer.strokeMm * k))).strokeOpacity(a * 0.22).stroke(layer.color);
+      } else {
+        if (layer.strokeMm > 0) pdf.path(d).lineWidth(mmToPt(layer.strokeMm)).strokeOpacity(a).stroke(layer.color);
+        pdf.path(d).fillOpacity(a).fill(layer.color, rule);
+      }
+      pdf.restore();
+    }
     pdf.fillOpacity(el.opacity).strokeOpacity(el.opacity);
     if (el.gradient || el.fill !== 'none') pdf.path(d).fill(el.gradient ? this.gradient(el.gradient, w, h) : el.fill, rule);
     if (el.strokeWidthMm) pdf.path(d).lineWidth(mmToPt(el.strokeWidthMm)).lineJoin('round').stroke(el.strokeColor ?? '#000000');
@@ -193,6 +256,7 @@ class PdfWriter<A extends { asset: PhotoAsset }> {
 
   private async image(el: ImageElement) {
     const { pdf } = this;
+    await this.photoShadow(el);
     // Cut to a shape or to text: clip to the outline; borders don't apply.
     if (el.mask) {
       const m = maskPath(el.mask, mmToPt(el.widthMm), mmToPt(el.heightMm));
@@ -202,33 +266,38 @@ class PdfWriter<A extends { asset: PhotoAsset }> {
     if (el.borderMm > 0) pdf.rect(0, 0, mmToPt(el.widthMm), mmToPt(el.heightMm)).fill(el.borderColor);
     const entry = el.assetId ? this.assets.get(el.assetId) : undefined;
     if (!entry) return; // empty frame or missing photo: preflight reports it; nothing is printed
-    const { box, visible } = elementPlacement(el, entry.asset);
-    if (!visible) return;
-    const { asset } = entry;
-    const left = Math.max(0, Math.floor(visible.src.x * asset.widthPx));
-    const top = Math.max(0, Math.floor(visible.src.y * asset.heightPx));
-    const width = Math.max(1, Math.min(asset.widthPx - left, Math.round(visible.src.w * asset.widthPx)));
-    const height = Math.max(1, Math.min(asset.heightPx - top, Math.round(visible.src.h * asset.heightPx)));
-    // Never upsample; downsample to 300 DPI at the printed size.
-    const tw = Math.max(1, Math.min(width, Math.round(mmToInch(visible.dest.w) * TARGET_DPI)));
-    const th = Math.max(1, Math.min(height, Math.round(mmToInch(visible.dest.h) * TARGET_DPI)));
-    // The photo's own adjustment, then the document's grade — as in the editor. A grade for the
-    // photos only leaves the background photo alone.
-    const chain = [el.adjust, el.id.endsWith(':bg') && this.grade?.scope === 'photos' ? undefined : this.grade];
-    const grade = isNeutralChain(chain) ? null : gradeChainMatrix(chain);
-    const key = `${asset.id}|${left},${top},${width},${height}|${tw}x${th}|${gradeChainKey(chain)}`;
-    let buf = this.imageCache.get(key);
-    if (!buf) {
-      // Cutouts keep their transparency (PNG with alpha → PDF soft mask) so whatever is behind them
-      // — the sheet colour, a background image, other photos — shows through. Photos stay JPEG.
-      buf = await this.env.image(entry, { left, top, width, height, outWidth: tw, outHeight: th, grade: grade && { m: [...grade.m], o: [...grade.o] }, cutout: !!asset.analysis?.transparent });
-      const limit = this.env.imageCacheLimit ?? Infinity;
-      if (limit > 0) {
-        if (this.imageCache.size >= limit) this.imageCache.delete(this.imageCache.keys().next().value!);
-        this.imageCache.set(key, buf);
-      }
+    const made = await this.photo(el, entry);
+    if (!made) return;
+    const { x, y } = innerBox(el);
+    pdf.image(made.buf as Buffer, mmToPt(x + made.dest.x), mmToPt(y + made.dest.y), { width: mmToPt(made.dest.w), height: mmToPt(made.dest.h) });
+  }
+
+  /** A frame's photo, ready to place: a JPEG, or a PNG when parts of it are see-through (a PDF soft
+   * mask, so whatever is behind it shows). Never upsampled; downsampled to the quality's DPI. */
+  private async photo(el: ImageElement, entry: A): Promise<{ buf: Uint8Array; dest: Rect } | null> {
+    // The photo's own adjustment, the page's grade, then the document's — as in the editor.
+    const chain = el.id.endsWith(':bg') ? [el.adjust, ...this.wholePage] : [el.adjust, this.surfaceGrade, this.grade];
+    const key = JSON.stringify([entry.asset.id, el.widthMm, el.heightMm, el.borderMm, el.crop, el.fit, el.flipX, el.flipY, el.turn, el.tiltDeg, el.softEdge, el.mask, gradeChainKey(chain)]);
+    const cached = this.imageCache.get(key);
+    if (cached) return cached;
+    const made = await this.env.photo(el, entry, this.q.dpi / 25.4, chain, { jpeg: this.q.jpeg, subsampling: this.q.subsampling });
+    if (!made) return null;
+    const out = { buf: made.bytes, dest: made.dest };
+    const limit = this.env.imageCacheLimit ?? Infinity;
+    if (limit > 0) {
+      if (this.imageCache.size >= limit) this.imageCache.delete(this.imageCache.keys().next().value!);
+      this.imageCache.set(key, out);
     }
-    pdf.image(buf as Buffer, mmToPt(box.x + visible.dest.x), mmToPt(box.y + visible.dest.y), { width: mmToPt(visible.dest.w), height: mmToPt(visible.dest.h) });
+    return out;
+  }
+
+  /** A photo's soft shadow, from the environment (PDF has no blur). Left out where it can't make one. */
+  private async photoShadow(el: ImageElement) {
+    const s = el.photoShadow;
+    if (!s || s.opacity <= 0 || !this.env.photoShadow) return;
+    const made = await this.env.photoShadow(el, el.assetId ? this.assets.get(el.assetId) : undefined);
+    if (!made) return;
+    this.pdf.image(made.bytes as Buffer, mmToPt(made.rect.x), mmToPt(made.rect.y), { width: mmToPt(made.rect.w), height: mmToPt(made.rect.h) });
   }
 
   /** Returns true if the text overflows its box. */
@@ -246,23 +315,35 @@ class PdfWriter<A extends { asset: PhotoAsset }> {
     const pad = mmToPt(el.paddingMm ?? 0);
     await this.useFont(el.fontFamily, el.fontWeight, !!el.italic);
     pdf.fontSize(el.fontSizePt);
-    // Same transforms as the editor's CSS (text-transform: uppercase, letter-spacing in em).
-    const text = el.uppercase ? el.text.toUpperCase() : el.text;
+    // Slanted letters: the same skew as the editor's CSS, about the box centre.
+    if (el.skewDeg) pdf.translate(W / 2, H / 2).transform(1, 0, -Math.tan((el.skewDeg * Math.PI) / 180), 1, 0, 0).translate(-W / 2, -H / 2);
+    // Same transforms as the editor's CSS (upper case, letter-spacing in em); vertical text is one letter per line.
+    const text = displayText(el);
     const characterSpacing = (el.letterSpacingEm ?? 0) * el.fontSizePt;
-    const fill = el.gradient ? this.gradient(el.gradient, W, H) : el.color;
+    let fill = el.gradient ? this.gradient(el.gradient, W, H) : el.color;
     const stroke = el.strokeWidthMm ? { width: mmToPt(el.strokeWidthMm), color: el.strokeColor ?? '#000000' } : null;
 
-    // Each pass draws the same glyphs: shadow (offset, faded), outline (under), then the fill.
+    // Each pass draws the same glyphs: the effect layers behind (glow, shadow, 3D extrusion, second
+    // outline — core's textLayers, as in the editor), the outline (under), then the fill.
     const passes = (draw: (mode: 'fill' | 'stroke') => void) => {
-      if (el.shadow) {
+      for (const layer of textLayers(el)) {
         pdf.save();
-        pdf.translate(mmToPt(el.shadow.dxMm), mmToPt(el.shadow.dyMm));
-        pdf.fillColor(el.shadow.color).fillOpacity(el.shadow.opacity * this.alpha).strokeColor(el.shadow.color).strokeOpacity(el.shadow.opacity * this.alpha);
-        if (stroke) {
-          pdf.lineWidth(stroke.width).lineJoin('round');
-          draw('stroke');
+        pdf.translate(mmToPt(layer.dxMm), mmToPt(layer.dyMm));
+        const a = layer.opacity * this.alpha;
+        pdf.fillColor(layer.color).fillOpacity(a).strokeColor(layer.color).strokeOpacity(a).lineJoin('round');
+        if (layer.blurMm > 0) {
+          // PDF has no blur: a soft halo from widening, fading outlines.
+          for (const k of [1, 0.75, 0.5, 0.3]) {
+            pdf.lineWidth(mmToPt(Math.max(0.05, layer.strokeMm * k))).strokeOpacity(a * 0.22);
+            draw('stroke');
+          }
+        } else {
+          if (layer.strokeMm > 0) {
+            pdf.lineWidth(mmToPt(layer.strokeMm));
+            draw('stroke');
+          }
+          draw('fill');
         }
-        draw('fill');
         pdf.restore();
       }
       if (stroke) {
@@ -304,8 +385,14 @@ class PdfWriter<A extends { asset: PhotoAsset }> {
     const natural = pdf.currentLineHeight(false);
     const lineBox = el.lineHeight * el.fontSizePt;
     const lineGap = lineBox - natural;
-    const opts = { width: Math.max(1, W - 2 * pad), align: el.align, lineGap, characterSpacing } as const;
+    const opts = { width: Math.max(1, W - 2 * pad), align: el.vertical ? 'center' : el.align, lineGap, characterSpacing } as const;
     const boxH = H - 2 * pad;
+    // A gradient runs across the words, not the box around them: the longest line, unless it wraps.
+    if (el.gradient) {
+      const longest = Math.max(1, ...text.split('\n').map((line) => pdf.widthOfString(line, { characterSpacing })));
+      const gw = Math.min(longest, opts.width);
+      fill = this.gradient(el.gradient, gw, Math.max(1, pdf.heightOfString(text, opts)), pad + (opts.align === 'left' ? 0 : opts.align === 'right' ? opts.width - gw : (opts.width - gw) / 2), pad);
+    }
     const overflow = pdf.heightOfString(text, opts) > boxH + 1;
     // A bounded height also stops PDFKit from ever starting a new page for long text.
     passes((mode) => pdf.text(text, pad, pad + lineGap / 2, { ...opts, height: boxH * 1.5 + lineBox, fill: mode === 'fill', stroke: mode === 'stroke' }));
@@ -317,12 +404,14 @@ class PdfWriter<A extends { asset: PhotoAsset }> {
     await this.done;
     return this.out.close();
   }
+
 }
 
-/** A surface's elements with its background image (if any) first, so it is drawn behind them. */
-function withBackground(surface: Spread, g: { width: number; height: number; bleed: number }): Element[] {
-  const bg = backgroundFrame(surface, g);
-  return bg ? [bg, ...surface.elements] : surface.elements;
+/** A surface as printed: under grades for the whole page its background and colours change too. */
+function asGraded(doc: BookDocument, surface: Spread): { surface: Spread; background: string; textColor: string } {
+  const whole = pageGrades([surface.grade, doc.grade]);
+  const shown = gradeSurfaceColours(surface, doc.style.background, whole);
+  return { surface: shown, background: shown.background ?? doc.style.background, textColor: gradeHex(doc.style.textColor, whole) };
 }
 
 /** Interior: one PDF page per printed page, trim + bleed, TrimBox/BleedBox set. */
@@ -337,7 +426,7 @@ export async function renderInterior<A extends { asset: PhotoAsset }>(doc: BookD
   const pageW = W + b + spineBleed;
   const pageH = H + 2 * b;
   const issues = preflight(doc, new Map([...assets].map(([id, a]) => [id, a.asset])));
-  const w = new PdfWriter(doc.title, assets, env, out, doc.grade);
+  const w = new PdfWriter(doc.title, assets, env, out, doc.grade, options.quality);
   const specs: PageSpec[] = [];
 
   for (const page of printablePages(doc)) {
@@ -346,12 +435,13 @@ export async function renderInterior<A extends { asset: PhotoAsset }>(doc: BookD
     const originX = page.side === 'left' ? -b : W - spineBleed;
     const spec: PageSpec = { pageW, pageH, trim: { x: page.side === 'left' ? b : spineBleed, y: b, w: W, h: H } };
     specs.push(spec);
-    w.page(spec, spread.background ?? doc.style.background);
-    await w.elements(withBackground(spread, geometryFor(s, doc.spreads.length, page.spreadIndex)), { x: originX, y: -b, w: pageW, h: pageH }, page.spreadIndex, `Page ${page.pageNumber}`);
+    const shown = asGraded(doc, spread);
+    w.page(spec, shown.background);
+    await w.surface(shown.surface, geometryFor(s, doc.spreads.length, page.spreadIndex), { x: originX, y: -b, w: pageW, h: pageH }, page.spreadIndex, `Page ${page.pageNumber}`);
     if (s.pageNumbers && page.pageNumber > 1) {
       const r = pageNumberRect(page.side, s);
       await w.useFont(roleStyle(doc.style, 'caption').family, 400);
-      w.pdf.fontSize(8).fillColor(doc.style.textColor);
+      w.pdf.fontSize(8).fillColor(shown.textColor);
       w.pdf.text(String(page.pageNumber), mmToPt(r.x - originX), mmToPt(r.y + b), { width: mmToPt(r.w), align: page.side === 'left' ? 'left' : 'right', lineBreak: false });
     }
   }
@@ -361,28 +451,30 @@ export async function renderInterior<A extends { asset: PhotoAsset }>(doc: BookD
 }
 
 /** Cover: a single page — back, spine and front — with the wrap/bleed around it. */
-export async function renderCover<A extends { asset: PhotoAsset }>(doc: BookDocument, assets: Map<string, A>, env: PdfEnv<A>, out: PdfOutput): Promise<Rendered & { spineMm: number }> {
+export async function renderCover<A extends { asset: PhotoAsset }>(doc: BookDocument, assets: Map<string, A>, env: PdfEnv<A>, out: PdfOutput, quality?: ExportQuality): Promise<Rendered & { spineMm: number }> {
   if (!doc.cover) throw new Error('This book has no cover');
   const g = coverGeometry(doc);
   const spec: PageSpec = { pageW: g.width + 2 * g.bleed, pageH: g.height + 2 * g.bleed, trim: { x: g.bleed, y: g.bleed, w: g.width, h: g.height } };
-  const w = new PdfWriter(`${doc.title} — cover`, assets, env, out, doc.grade);
-  w.page(spec, doc.cover.background ?? doc.style.background);
-  await w.elements(withBackground(doc.cover, g), { x: -g.bleed, y: -g.bleed, w: spec.pageW, h: spec.pageH }, COVER_INDEX, 'Cover');
+  const w = new PdfWriter(`${doc.title} — cover`, assets, env, out, doc.grade, quality);
+  const shown = asGraded(doc, doc.cover);
+  w.page(spec, shown.background);
+  await w.surface(shown.surface, g, { x: -g.bleed, y: -g.bleed, w: spec.pageW, h: spec.pageH }, COVER_INDEX, 'Cover');
   const bytes = await w.finish();
   return { bytes, specs: [spec], textOverflow: overflowIssues(w), spineMm: g.spine?.mm ?? 0 };
 }
 
 /** Poster: one page, the sheet plus bleed on every side. */
-export async function renderPoster<A extends { asset: PhotoAsset }>(doc: BookDocument, assets: Map<string, A>, env: PdfEnv<A>, out: PdfOutput): Promise<RenderedBook> {
+export async function renderPoster<A extends { asset: PhotoAsset }>(doc: BookDocument, assets: Map<string, A>, env: PdfEnv<A>, out: PdfOutput, quality?: ExportQuality): Promise<RenderedBook> {
   const started = Date.now();
   const sheet = doc.spreads[0];
   if (!sheet) throw new Error('This poster has no sheet');
   const g = posterGeometry(doc);
   const issues = preflight(doc, new Map([...assets].map(([id, a]) => [id, a.asset])));
   const spec: PageSpec = { pageW: g.width + 2 * g.bleed, pageH: g.height + 2 * g.bleed, trim: { x: g.bleed, y: g.bleed, w: g.width, h: g.height } };
-  const w = new PdfWriter(doc.title, assets, env, out, doc.grade);
-  w.page(spec, sheet.background ?? doc.style.background);
-  await w.elements(withBackground(sheet, g), { x: -g.bleed, y: -g.bleed, w: spec.pageW, h: spec.pageH }, 0, 'Poster');
+  const w = new PdfWriter(doc.title, assets, env, out, doc.grade, quality);
+  const shown = asGraded(doc, sheet);
+  w.page(spec, shown.background);
+  await w.surface(shown.surface, g, { x: -g.bleed, y: -g.bleed, w: spec.pageW, h: spec.pageH }, 0, 'Poster');
   const bytes = await w.finish();
   return { bytes, specs: [spec], issues, textOverflow: overflowIssues(w), durationMs: Date.now() - started, bleedMode: 'all' };
 }

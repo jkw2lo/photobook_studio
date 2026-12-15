@@ -1,5 +1,5 @@
 import { ApiError, type Backend, type ExportResponse, type FlipbookResponse, type FolderListing, type ImageExportResponse, type ImportJob, type LinkedFolder, type ProjectSummary, type ShelfListing } from './types';
-import type { BookDocument, PhotoAsset } from '../../core';
+import type { BookDocument, PhotoAsset, SavedPhoto, SavedTemplate } from '../../core';
 
 // Thin client for the local API (same origin; Vite proxies /api to 127.0.0.1 in development).
 
@@ -44,14 +44,26 @@ export const httpBackend: Backend = {
   links: (projectId) => call<LinkedFolder[]>('GET', `/api/projects/${projectId}/links`),
   linkFolder: (projectId, folder) => call<ImportJob>('POST', `/api/projects/${projectId}/links`, { folder }),
   unlinkFolder: (projectId, folder) => call<LinkedFolder[]>('DELETE', `/api/projects/${projectId}/links?folder=${encodeURIComponent(folder)}`),
-  syncLinks: (projectId, inUse) => call<{ job: ImportJob | null }>('POST', `/api/projects/${projectId}/links/sync`, { inUse }),
+  syncLinks: (projectId, inUse, folders) => call<{ job: ImportJob | null }>('POST', `/api/projects/${projectId}/links/sync`, { inUse, folders }),
+  removeAssets: (projectId, ids, inUse) => call<{ removed: number; keptOnPages: number }>('POST', `/api/projects/${projectId}/assets/remove`, { ids, inUse }),
+  templates: () => call<SavedTemplate[]>('GET', '/api/templates'),
+  saveTemplate: (t) => call<SavedTemplate>('POST', '/api/templates', t),
+  deleteTemplate: (id) => call<{ ok: true }>('DELETE', `/api/templates/${id}`),
+  savedPhotos: () => call<SavedPhoto[]>('GET', '/api/saved-photos'),
+  savePhoto: (projectId, element) => call<SavedPhoto>('POST', `/api/projects/${projectId}/saved-photos`, { element }),
+  useSavedPhoto: (projectId, id) => call<PhotoAsset>('POST', `/api/projects/${projectId}/saved-photos/${id}/use`),
+  deleteSavedPhoto: (id) => call<{ ok: true }>('DELETE', `/api/saved-photos/${id}`),
+  savedThumbUrl: (id) => `/api/saved-photos/${id}/thumb`,
+  savedFileUrl: (id) => `/api/saved-photos/${id}/file`,
   shelf: (path) => call<ShelfListing>('GET', `/api/shelf${path ? `?path=${encodeURIComponent(path)}` : ''}`),
   setShelfRoot: (root) => call<ShelfListing>('PUT', '/api/shelf', { root }),
   createShelf: () => call<ShelfListing>('POST', '/api/shelf/create'),
   relink: (projectId, folder) => call<{ relinked: number; stillMissing: number }>('POST', `/api/projects/${projectId}/relink`, { folder }),
-  exportPdf: (projectId, doc, bleedMode) => call<ExportResponse>('POST', `/api/projects/${projectId}/export`, { doc, bleedMode }),
+  exportPdf: (projectId, doc, bleedMode, quality) => call<ExportResponse>('POST', `/api/projects/${projectId}/export`, { doc, bleedMode, quality }),
   // v=2: thumbnails of cutouts became WebP with transparency; the version skips older cached JPEGs.
   thumbUrl: (assetId, size = 's') => `/api/assets/${assetId}/thumb?size=${size}&v=2`,
   shelfPreviewUrl: (path) => `/api/shelf/preview?path=${encodeURIComponent(path)}`,
   downloadUrl: (url) => `${url}?download=1`,
+  artUrl: (assetId, size, art) => `/api/assets/${assetId}/art?size=${size}&v=2&fx=${encodeURIComponent(JSON.stringify(art))}`,
+  supports: { art: true, savedEdits: true, quit: true },
 };

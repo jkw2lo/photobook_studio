@@ -37,7 +37,11 @@ const T = (role: TextRole, text: string, x: number, y: number, w: number, h: num
 const S = (shape: string, x: number, y: number, w: number, h: number, extra: Partial<Extract<Item, { kind: 'shape' }>> = {}): Item => ({ kind: 'shape', shape, x, y, w, h, tone: 'muted', ...extra });
 const F = (x: number, y: number, w: number, h: number): Item => ({ kind: 'frame', x, y, w, h });
 
-const LOREM = 'Write a few lines here — where you were, who came along, what you will want to remember in twenty years.';
+/** Placeholder paragraph (preflight points it out while it is still there). */
+export const LOREM = 'Write a few lines here — where you were, who came along, what you will want to remember in twenty years.';
+
+import { DEFAULT_ACCENT } from './styles';
+
 
 export const PAGE_ADDONS: PageAddon[] = [
   // ---- front matter
@@ -172,6 +176,9 @@ export function contentsEntries(doc: BookDocument): { title: string; page: numbe
 const NO_CHAPTERS = 'Chapters appear here — the draft makes one per day, or add them in the spread panel.';
 
 /** Fill in every contents page from the chapters (returns the same document when nothing changed). */
+/** A seal's letters: the first of the title's first two words. */
+export const initials = (title: string) => (title.trim().split(/\s+/).slice(0, 2).map((w) => [...w][0] ?? '').join('').toUpperCase() || '·');
+
 export function refreshContents(doc: BookDocument): BookDocument {
   const hasToc = doc.spreads.some((s) => s.elements.some((e) => e.type === 'text' && e.auto));
   if (!hasToc) return doc;
@@ -179,11 +186,11 @@ export function refreshContents(doc: BookDocument): BookDocument {
   const titles = entries.length ? entries.map((e) => e.title).join('\n') : NO_CHAPTERS;
   const pages = entries.map((e) => String(e.page)).join('\n');
   let changed = false;
-  const spreads = doc.spreads.map((s) => {
+  const spreads = doc.spreads.map((s, si) => {
     let touched = false;
     const elements = s.elements.map((e) => {
       if (e.type !== 'text' || !e.auto) return e;
-      const want = e.auto === 'toc' ? titles : pages;
+      const want = e.auto === 'toc' ? titles : e.auto === 'toc-pages' ? pages : e.auto === 'running' ? doc.title : e.auto === 'initials' ? initials(doc.title) : String(pageNumberOf(si, pageOfElement(e, doc), doc.spreads.length) ?? '');
       if (e.text === want) return e;
       touched = true;
       return { ...e, text: want };
@@ -271,7 +278,7 @@ export interface AddonContext {
 export function addonElements(doc: BookDocument, addon: PageAddon, side: PageSide, ctx: AddonContext = {}): Element[] {
   const c = pageContentRect(side, doc.settings, doc.style);
   const box = (i: { x: number; y: number; w: number; h: number }): Rect => ({ x: c.x + i.x * c.w, y: c.y + i.y * c.h, w: i.w * c.w, h: i.h * c.h });
-  const tone = (t: Tone = 'muted') => (t === 'text' ? doc.style.textColor : t === 'accent' ? '#c0574f' : mixColor(doc.style.textColor, doc.style.background, 0.55));
+  const tone = (t: Tone = 'muted') => (t === 'text' ? doc.style.textColor : t === 'accent' ? doc.style.accentColor ?? DEFAULT_ACCENT : mixColor(doc.style.textColor, doc.style.background, 0.55));
   const fill = (s: string) =>
     s
       .replace(/\{title\}/g, doc.title)

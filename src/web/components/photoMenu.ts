@@ -1,11 +1,14 @@
-import { GRADE_PRESETS, gradeColor, setFramePhoto, updateElement, useAsBackground, type ImageElement } from '../../core';
-import { colourPhotos, duplicate, fitFrame, group, photosIn, remove, reorder, resetCrop, rotatePhoto, toggleLock, togglePin, ungroup } from '../elementActions';
+import { GRADE_PRESETS, fillAreas, findSurface, gradeColor, setFramePhoto, updateElement, useAsBackground, type AreaId, type ImageElement } from '../../core';
+import { supports } from '../api';
+import { colourPhotos, copyLook, duplicate, fillTo, fitFrame, flip, group, levelPhoto, pasteLook, photosIn, remove, reorder, resetCrop, snapToFit, toggleLock, togglePin, turnPhoto, ungroup } from '../elementActions';
 import { useEditor, type Selection } from '../store';
 import type { RadialItem } from './RadialMenu';
 
 // What the right-click ring offers for a photo, or for several at once.
 
 const SWATCH: [number, number, number][] = [[214, 98, 82], [236, 196, 112], [96, 160, 120], [84, 132, 196]];
+const SHORT_AREA: Partial<Record<AreaId, string>> = { front: 'Front', back: 'Back', spine: 'Spine', 'front-spine': 'Front+spine', wrap: 'Whole cover', sheet: 'Sheet' };
+const AREA_ICON: Partial<Record<AreaId, string>> = { left: 'page', right: 'page', spread: 'spread', wrap: 'book', 'front-spine': 'book' };
 
 function colourItems(sel: Selection, current: string | undefined): RadialItem[] {
   const look = (id: string, label: string): RadialItem => {
@@ -15,21 +18,23 @@ function colourItems(sel: Selection, current: string | undefined): RadialItem[] 
   return [
     { id: 'colour-auto', label: 'Auto fix', icon: 'sparkle', on: current === 'auto', run: () => colourPhotos(sel, 'auto') },
     look('warm', 'Warm'), look('vivid', 'Vivid'), look('film', 'Film'), look('bw', 'B & W'), look('none', 'Original'),
+    { id: 'colour-more', label: 'More…', icon: 'sliders', run: () => useEditor.getState().focusPhoto('colour') },
   ];
 }
 
 /** Ring for one photo. */
 export function photoRing(sel: Selection, el: ImageElement): RadialItem[] {
   const st = useEditor.getState();
+  const doc = st.doc!;
   const asset = el.assetId ? st.assetMap.get(el.assetId) : undefined;
-  const poster = st.doc!.settings.product === 'poster';
+  const poster = doc.settings.product === 'poster';
   const off = el.locked;
   const upd = (label: string, patch: Partial<ImageElement>) => st.run(label, (d) => updateElement(d, sel.spreadId, el.id, patch));
+  const cut = (mode: 'keep' | 'erase' | 'circle') => st.setCanvasTool({ kind: 'cut', surfaceId: sel.spreadId, elementId: el.id, mode });
   // On posters a hand-picked cut-out is kept through Arrange, as in the side panel.
-  const shape = (id: string, label: string, icon: string): RadialItem => ({
-    id: `cut-${id}`, label, icon, on: el.mask?.kind === 'shape' && el.mask.shape === id, disabled: off,
-    run: () => upd('Cut to a shape', { mask: { kind: 'shape', shape: id }, ...(poster ? { keepCrop: true } : {}) }),
-  });
+  const shape = (id: string, label: string) => upd(label, { mask: { kind: 'shape', shape: id }, ...(poster ? { keepCrop: true } : {}) });
+  const areas = fillAreas(doc, findSurface(doc, sel.spreadId)?.index ?? 0);
+  const isShape = (id: string) => el.mask?.kind === 'shape' && el.mask.shape === id;
   return [
     {
       id: 'crop', label: 'Crop', icon: 'crop', items: [
@@ -37,22 +42,25 @@ export function photoRing(sel: Selection, el: ImageElement): RadialItem[] {
         { id: 'crop-fill', label: 'Fill frame', icon: 'fit', on: el.fit === 'cover', disabled: off, run: () => upd('Fill frame', { fit: 'cover' }) },
         { id: 'crop-adjust', label: 'Adjust', icon: 'crop', disabled: off, run: () => st.setCrop(el.id) },
         { id: 'crop-fit', label: 'Show all', icon: 'image', on: el.fit === 'contain', disabled: off, run: () => upd('Fit whole photo', { fit: 'contain' }) },
-        { id: 'crop-frame', label: 'Fit frame', icon: 'grid', disabled: off, run: () => fitFrame(sel, el) },
+        { id: 'crop-frame', label: 'Fit frame', icon: 'select', disabled: off, run: () => fitFrame(sel, el) },
       ],
     },
     {
-      id: 'rotate', label: 'Rotate', icon: 'rotate', items: [
-        { id: 'turn-left', label: 'Turn left', icon: 'rotate-left', disabled: off, run: () => rotatePhoto(sel, el, -90) },
-        { id: 'tilt-left', label: 'Tilt left', icon: 'rotate-left', disabled: off, run: () => rotatePhoto(sel, el, -3) },
-        { id: 'straight', label: 'Straighten', icon: 'check', disabled: off || !el.rotationDeg, run: () => rotatePhoto(sel, el, null) },
-        { id: 'tilt-right', label: 'Tilt right', icon: 'rotate', disabled: off, run: () => rotatePhoto(sel, el, 3) },
-        { id: 'turn-right', label: 'Turn right', icon: 'rotate', disabled: off, run: () => rotatePhoto(sel, el, 90) },
+      id: 'flip', label: 'Rotate', icon: 'rotate', items: [
+        { id: 'turn-left', label: 'Turn left', icon: 'rotate-left', disabled: off, run: () => turnPhoto(sel, -1) },
+        { id: 'flip-x', label: 'Mirror', icon: 'flip-h', on: !!el.flipX, disabled: off, run: () => flip(sel, 'x') },
+        { id: 'flip-y', label: 'Upside down', icon: 'flip-v', on: !!el.flipY, disabled: off, run: () => flip(sel, 'y') },
+        { id: 'turn-right', label: 'Turn right', icon: 'rotate', disabled: off, run: () => turnPhoto(sel, 1) },
+        { id: 'straighten', label: 'Level', icon: 'horizon', on: !!el.tiltDeg, disabled: off, run: () => levelPhoto(sel, el) },
       ],
     },
-    { id: 'colour', label: 'Colour', icon: 'palette', items: [...colourItems(sel, el.adjust?.preset ?? 'none'), { id: 'colour-more', label: 'More…', icon: 'sliders', run: () => st.focusPhoto('adjust') }] },
+    { id: 'colour', label: 'Colour', icon: 'palette', items: colourItems(sel, el.adjust?.preset ?? 'none') },
     {
       id: 'cut', label: 'Cut out', icon: 'scissors', items: [
-        shape('circle', 'Oval', 'circle'), shape('rounded', 'Rounded', 'image'), shape('heart', 'Heart', 'heart'), shape('star', 'Star', 'star'),
+        { id: 'cut-round', label: 'Oval', icon: 'circle', on: isShape('circle'), disabled: off, run: () => shape('circle', 'Cut to an oval') },
+        { id: 'cut-keep', label: 'Keep part', icon: 'scissors', disabled: off, run: () => cut('keep') },
+        { id: 'cut-erase', label: 'Erase', icon: 'eraser', disabled: off, run: () => cut('erase') },
+        { id: 'cut-heart', label: 'Heart', icon: 'heart', on: isShape('heart'), disabled: off, run: () => shape('heart', 'Cut to a heart') },
         { id: 'cut-clear', label: 'Uncut', icon: 'undo', disabled: off || !el.mask, run: () => upd('Undo cut-out', { mask: undefined }) },
         { id: 'cut-more', label: 'More…', icon: 'sliders', run: () => st.focusPhoto('cutout') },
       ],
@@ -60,12 +68,21 @@ export function photoRing(sel: Selection, el: ImageElement): RadialItem[] {
     {
       id: 'reuse', label: 'Reuse', icon: 'copy', items: [
         { id: 'duplicate', label: 'Duplicate', icon: 'copy', run: () => duplicate(sel) },
+        { id: 'copy-look', label: 'Copy look', icon: 'sparkle', run: () => copyLook(sel) },
+        { id: 'paste-look', label: 'Paste look', icon: 'paste', disabled: off || !st.copiedLook, run: () => pasteLook(sel) },
+        ...(supports.savedEdits ? [{ id: 'save', label: 'Save edit', icon: 'save', disabled: !asset || asset.missing, run: () => void st.saveEdited(el) }] : []),
         { id: 'swap', label: 'Swap with…', icon: 'swap', disabled: off, run: () => st.setSwapSource(sel) },
         ...(poster ? [{
           id: 'background', label: 'Background', icon: 'image', disabled: off || !asset, run: () => {
             if (asset && st.run('Use as background', (d) => useAsBackground(d, sel.spreadId, el.id, asset))) st.select(null);
           },
         }] : []),
+      ],
+    },
+    {
+      id: 'fill', label: 'Fill', icon: 'fit', items: [
+        { id: 'fill-snap', label: 'Snap to fit', icon: 'magnet', disabled: off, run: () => snapToFit(sel, el) },
+        ...areas.map((a): RadialItem => ({ id: `fill-${a.id}`, label: SHORT_AREA[a.id] ?? a.label, icon: AREA_ICON[a.id] ?? 'fit', disabled: off, run: () => fillTo(sel, a.id, a.label) })),
       ],
     },
     {
@@ -95,12 +112,22 @@ export function photosRing(sel: Selection): RadialItem[] {
   const grouped = !!first.groupId && photos.every((e) => e.groupId === first.groupId);
   return [
     { id: 'colour', label: 'Colour', icon: 'palette', items: colourItems(sel, looks.size === 1 ? [...looks][0] : undefined) },
+    {
+      id: 'flip', label: 'Rotate', icon: 'rotate', items: [
+        { id: 'turn-left', label: 'Turn left', icon: 'rotate-left', run: () => turnPhoto(sel, -1) },
+        { id: 'flip-x', label: 'Mirror', icon: 'flip-h', run: () => flip(sel, 'x') },
+        { id: 'flip-y', label: 'Upside down', icon: 'flip-v', run: () => flip(sel, 'y') },
+        { id: 'turn-right', label: 'Turn right', icon: 'rotate', run: () => turnPhoto(sel, 1) },
+      ],
+    },
+    { id: 'paste-look', label: 'Paste look', icon: 'paste', disabled: !useEditor.getState().copiedLook, run: () => pasteLook(sel) },
     { id: 'duplicate', label: 'Duplicate', icon: 'copy', run: () => duplicate(sel) },
     {
       id: 'arrange', label: 'Arrange', icon: 'front', items: [
         { id: 'to-front', label: 'To front', icon: 'front', run: () => reorder(sel, 'front') },
         { id: 'to-back', label: 'To back', icon: 'down', run: () => reorder(sel, 'back') },
         { id: 'lock', label: 'Lock', icon: 'lock', run: () => toggleLock(sel, first) },
+        { id: 'align', label: 'Line up…', icon: 'sliders', run: () => useEditor.getState().focusPhoto('position') },
       ],
     },
     { id: 'group', label: grouped ? 'Ungroup' : 'Group', icon: 'grid', run: () => (grouped ? ungroup(sel) : group(sel)) },

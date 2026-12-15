@@ -1,4 +1,4 @@
-import type { BookDocument, PhotoAsset, PreflightIssue } from '../../core';
+import type { BookDocument, BookTemplateOptions, ImageElement, PhotoArt, PhotoAsset, PreflightIssue, SavedPhoto, SavedTemplate } from '../../core';
 
 // What the editor needs from a backend. Two implementations: the local server over HTTP
 // (http.ts) and the in-browser one for the static web version (browser/). The build picks one.
@@ -31,7 +31,10 @@ export interface ImportJob {
   processed: number;
   imported: number;
   alreadyInLibrary: number;
+  /** Copies of photos already in the library: skipped. */
   exactDuplicates: number;
+  /** Photos taken out of the library earlier: left out by a refresh. */
+  dismissed?: number;
   moved: number;
   removed: number;
   missingFolders: string[];
@@ -39,9 +42,11 @@ export interface ImportJob {
   errors: { file: string; error: string }[];
 }
 
-/** A folder this project keeps in sync with its library. */
+/** A folder this project's photos came from: linked (kept in sync) or imported once (refreshed on request). */
 export interface LinkedFolder {
   folder: string;
+  /** Linked: re-read on its own. Otherwise imported, and re-read only when refreshed. Missing = linked. */
+  auto?: boolean;
   name: string;
   exists: boolean;
   onShelf: boolean;
@@ -167,17 +172,35 @@ export interface Backend {
   links(projectId: string): Promise<LinkedFolder[]>;
   linkFolder(projectId: string, folder: string): Promise<ImportJob>;
   unlinkFolder(projectId: string, folder: string): Promise<LinkedFolder[]>;
-  syncLinks(projectId: string, inUse: string[]): Promise<{ job: ImportJob | null }>;
+  /** Re-read linked folders (or just `folders`) for new and deleted photos. */
+  syncLinks(projectId: string, inUse: string[], folders?: string[]): Promise<{ job: ImportJob | null }>;
+  /** Take photos out of the library (never the originals); photos in `inUse` stay. */
+  removeAssets(projectId: string, ids: string[], inUse: string[]): Promise<{ removed: number; keptOnPages: number }>;
+  /** Templates of your own (Build your own › Save), shared by every book. */
+  templates(): Promise<SavedTemplate[]>;
+  saveTemplate(t: { id?: string; name: string; options: BookTemplateOptions }): Promise<SavedTemplate>;
+  deleteTemplate(id: string): Promise<{ ok: true }>;
+  /** Photos saved as they look on the page (Photo › Save edited photo). Only where `supports.savedEdits`. */
+  savedPhotos(): Promise<SavedPhoto[]>;
+  savePhoto(projectId: string, element: ImageElement): Promise<SavedPhoto>;
+  useSavedPhoto(projectId: string, id: string): Promise<PhotoAsset>;
+  deleteSavedPhoto(id: string): Promise<{ ok: true }>;
+  savedThumbUrl(id: string): string;
+  savedFileUrl(id: string): string;
   shelf(path?: string): Promise<ShelfListing>;
   setShelfRoot(root: string): Promise<ShelfListing>;
   createShelf(): Promise<ShelfListing>;
   relink(projectId: string, folder: string): Promise<{ relinked: number; stillMissing: number }>;
-  exportPdf(projectId: string, doc: BookDocument, bleedMode?: 'all' | 'outer'): Promise<ExportResponse>;
+  exportPdf(projectId: string, doc: BookDocument, bleedMode?: 'all' | 'outer', quality?: 'share' | 'good' | 'best'): Promise<ExportResponse>;
   /** Image URL of a photo's thumbnail ('s' ≈ 400 px, 'm' ≈ 1600 px). */
   thumbUrl(assetId: string, size?: 's' | 'm'): string;
   shelfPreviewUrl(path: string): string;
   /** Link that downloads an export (`url` from an export response). */
   downloadUrl(url: string): string;
+  /** A photo turned into art (cut paper, halftone…), as an image. Only where `supports.art`. */
+  artUrl(assetId: string, size: 's' | 'm', art: PhotoArt): string;
+  /** Features that need the local server's image processing. The web version hides what it can't do. */
+  readonly supports: { art: boolean; savedEdits: boolean; quit: boolean };
   /** Only in the web version: what the browser offers instead of server features. */
   readonly web?: WebExtras;
 }
