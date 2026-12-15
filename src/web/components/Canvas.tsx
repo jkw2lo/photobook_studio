@@ -1,12 +1,13 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   COVER_INDEX, addPhotoAt, defaultCrop, effectiveDpi, elementBounds, elementPlacement, geometryFor, innerBox, panCrop, toInnerBox, zoomCropAt,
-  elementsInRect, expandGroups, mirrorCrop, addGuide, guidesOn, moveGuide, pageGuideLines, removeGuide, sizeSnap, spacingSnap, type SpacingMark, pageContentRect, pointInElement, setFramePhoto, unionBounds, surfaceAt, swapFramePhotos, updateElement, type BookDocument,
+  elementsInRect, expandGroups, mirrorCrop, addGuide, guidesOn, moveGuide, pageGuideLines, removeGuide, sizeSnap, spacingSnap, type SpacingMark, pageContentRect, pointInElement, removeFromTable, setFramePhoto, unionBounds, surfaceAt, swapFramePhotos, updateElement, type BookDocument,
   type Element, type ImageElement, type PhotoAsset, type SurfaceGeometry,
   backgroundArea, backgroundBox, circleOutline, imagePlacement, MAX_TILT, editPhotos, photoPose, photoSize, tiltForLine, tiltImage, turnImage, turnPoint, moveBackground, polygonArea, reframeCrop, scaleBackground, simplifyOutline, updateBackgroundImage, type BackgroundImage, type CropHandle, type Rect,
 } from '../../core';
 import { thumbUrl } from '../api';
 import { applyAreaTool, setPhotoArea } from '../elementActions';
+import { overTable, placeItem, TABLE_MIME, toTable } from '../sideTableActions';
 import { selectedIds, useEditor, type CanvasTool } from '../store';
 import { ContextMenu, type MenuTarget } from './ContextMenu';
 import { Icon } from './Icon';
@@ -684,6 +685,9 @@ export function Canvas() {
     }
     pendingRef.current = { x: e.clientX, y: e.clientY, shift: e.shiftKey, alt: e.altKey };
     pendingEnd.current = toMm(e.clientX, e.clientY);
+    // Moving things over the side table: it lights up to take them.
+    const g0 = gestureRef.current;
+    if (g0.kind === 'move' || g0.kind === 'multimove') document.querySelector('.side-table')?.classList.toggle('drop-hot', overTable(e.clientX, e.clientY));
     if (frameRef.current === null) {
       frameRef.current = requestAnimationFrame(() => {
         frameRef.current = null;
@@ -693,7 +697,22 @@ export function Canvas() {
     }
   };
 
-  const onPointerUp = () => {
+  const onPointerUp = (e?: React.PointerEvent) => {
+    document.querySelector('.side-table')?.classList.remove('drop-hot');
+    // Let go over the side table: the things being moved go onto it instead (one undo step).
+    const g0 = gestureRef.current;
+    if (e && (g0?.kind === 'move' || g0?.kind === 'multimove') && g0.moved && overTable(e.clientX, e.clientY)) {
+      if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
+      frameRef.current = null;
+      pendingRef.current = null;
+      gestureRef.current = null;
+      setGuides([]);
+      setMarks([]);
+      setSizeMatch({ w: null, h: null });
+      useEditor.getState().cancelGesture();
+      const ids = g0.kind === 'move' ? [g0.orig.id] : g0.origs.map((x) => x.id);
+      return toTable({ spreadId: surface.id, elementId: ids[0] }, true, ids);
+    }
     if (frameRef.current !== null) {
       cancelAnimationFrame(frameRef.current);
       frameRef.current = null;
@@ -834,6 +853,12 @@ export function Canvas() {
   };
   // ---- drag & drop from the library -------------------------------------------------------
   const onDragOver = (e: React.DragEvent) => {
+    if (e.dataTransfer.types.includes(TABLE_MIME)) {
+      // From the side table: it lands where it's dropped (⌥ leaves a copy on the table).
+      e.preventDefault();
+      e.dataTransfer.dropEffect = e.altKey ? 'copy' : 'move';
+      return;
+    }
     if (!e.dataTransfer.types.includes(ASSET_MIME) && !e.dataTransfer.types.includes(SAVED_MIME)) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = 'copy';
@@ -843,6 +868,21 @@ export function Canvas() {
   };
 
   const onDrop = (e: React.DragEvent) => {
+    const tableId = e.dataTransfer.getData(TABLE_MIME);
+    if (tableId) {
+      e.preventDefault();
+      const p = toMm(e.clientX, e.clientY);
+      // One photo dropped on an empty frame fills the frame, as a photo from the library would.
+      const item = doc.sideTable?.find((x) => x.id === tableId);
+      const only = item?.elements.length === 1 && item.elements[0].type === 'image' ? item.elements[0] : undefined;
+      const frame = hitTest(p, (el) => el.type === 'image' && !el.assetId && !el.locked);
+      const asset = only?.type === 'image' && only.assetId ? assets.get(only.assetId) : undefined;
+      if (frame && asset && !surface.locked) {
+        if (run('Place photo', (d) => (e.altKey ? setFramePhoto(d, surface.id, frame.id, asset) : removeFromTable(setFramePhoto(d, surface.id, frame.id, asset), tableId)))) select({ spreadId: surface.id, elementId: frame.id });
+        return;
+      }
+      return placeItem(tableId, { surfaceId: surface.id, at: p, keep: e.altKey });
+    }
     const assetId = e.dataTransfer.getData(ASSET_MIME);
     const savedId = e.dataTransfer.getData(SAVED_MIME);
     setDropTarget(null);

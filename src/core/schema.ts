@@ -109,5 +109,6 @@ export function validateDocument(doc: Record<string, unknown>): BookDocument {
     settings,
     style,
     chapters: Array.isArray(doc.chapters) ? (doc.chapters as BookDocument['chapters']) : [],
+    sideTable: Array.isArray(doc.sideTable) ? (doc.sideTable as BookDocument['sideTable']) : undefined,
   };
 }

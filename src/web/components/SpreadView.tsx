@@ -117,8 +117,8 @@ function InsideCoverNote({ front }: { front: boolean }) {
       <strong>{front ? 'Inside front cover' : 'Inside back cover'} · not printed</strong>
       {front ? (
         <>
-          <p>In a bound book, page 1 is always a right-hand page. This side is the inside of the cover: it is glued down in a hardcover, and printers leave it blank.</p>
-          <p>To open on a two-page spread, design it across pages 2–3 and keep page 1 simple: the title on its own, a single photo, or left blank.</p>
+          <p>In a bound book, page 1 is always a right-hand page. This side is the inside of the cover, which printers leave blank. In a hardcover the printer adds endpapers here: one half is glued to the board, the other is a loose blank leaf before your page 1.</p>
+          <p>Page 1 itself is printed and turns like any page. To open on a two-page spread, design it across pages 2–3 and keep page 1 simple: the title on its own, a single photo, or left blank.</p>
         </>
       ) : (
         <p>The last page is always a left-hand page. This side is the inside of the back cover, which printers leave blank.</p>

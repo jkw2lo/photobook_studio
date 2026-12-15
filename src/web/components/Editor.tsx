@@ -1,6 +1,8 @@
 import { useEffect, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import { COVER_INDEX, editPhotos, findSurface, innerBox, issueCounts, moveElements, panCrop, photoSize, tiltImage, updateElement, zoomCropAt } from '../../core';
 import { applyAreaTool, duplicate, group, remove, toggleLock, togglePin, ungroup, copyLook, pasteLook } from '../elementActions';
+import { pasteNewest, toTable } from '../sideTableActions';
+import { SideTable } from './SideTable';
 import { LIBRARY_WIDTH, setLibraryPrefs, tileColumns, useLibraryPrefs } from '../libraryPrefs';
 import { retrySave, selectedElement, selectedIds, useEditor } from '../store';
 import { Canvas } from './Canvas';
@@ -103,6 +105,7 @@ export function Editor({ projectId }: { projectId: string }) {
               )}
             </div>
           )}
+          {view === 'spread' && <SideTable />}
           {!poster && <Navigator />}
         </main>
         <Inspector issueCount={counts} />
@@ -218,6 +221,18 @@ function useKeyboard(enabled: boolean) {
       if (mod && e.altKey && (e.code === 'KeyC' || e.code === 'KeyV') && st.selection) {
         e.preventDefault();
         return e.code === 'KeyC' ? copyLook(st.selection) : pasteLook(st.selection);
+      }
+      // ⌘C / ⌘X put the selection on the side table (a copy, or moved off the page); ⌘V puts down a
+      // copy of the newest thing there. Text being selected on the page keeps the system's copy.
+      if (mod && !e.altKey && !e.shiftKey && (key === 'c' || key === 'x' || key === 'v') && st.view === 'spread' && !st.cropElementId) {
+        if (key === 'v') {
+          e.preventDefault();
+          return pasteNewest();
+        }
+        if (st.selection && !window.getSelection()?.toString()) {
+          e.preventDefault();
+          return toTable(st.selection, key === 'x');
+        }
       }
       if (key === 'g' && !mod) return st.toggleGuides();
       if (key === 'r' && !mod) return useView.getState().set({ rulers: !useView.getState().rulers });

@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { CommandError, copyPhotoEdits, expandGroups, findSurface, pastePhotoEdits, pickPatch, reconcileCover, refreshContents, updateElement, type BookDocument, type DraftReport, type ImageElement, type PhotoAsset, type PhotoEdits, type PhotoPick, type Rect, type SavedPhoto } from '../core';
+import { CommandError, copyPhotoEdits, expandGroups, findSurface, pastePhotoEdits, pickPatch, photosOnTable, reconcileCover, refreshContents, updateElement, type BookDocument, type DraftReport, type ImageElement, type PhotoAsset, type PhotoEdits, type PhotoPick, type Rect, type SavedPhoto } from '../core';
 import { api, ApiError, type ImportJob, type LinkedFolder } from './api';
 
 // Editor state. The document is immutable; every committed edit pushes the previous document onto
@@ -65,6 +65,8 @@ interface EditorState {
   cropOrig: ImageElement | null;
   /** While cropping: the next drag draws a line along the horizon, to level the photo. */
   levelling: boolean;
+  /** The side table under the page is open (its items shown), not just its bar. */
+  sideTableOpen: boolean;
   /** Showing photos without their colour (the panel's "Hold for before"): whose colour is off. */
   compare: 'photo' | 'page' | 'book' | null;
   /** A photo's look (colour, gradient, border, shadow…), copied to put on others. */
@@ -163,6 +165,7 @@ function inUseIds(doc: BookDocument | null): string[] {
     for (const e of s.elements) if (e.type === 'image' && e.assetId) ids.add(e.assetId);
     if (s.backgroundImage) ids.add(s.backgroundImage.assetId);
   }
+  for (const id of photosOnTable(doc)) ids.add(id);
   return [...ids];
 }
 
@@ -183,6 +186,7 @@ export const useEditor = create<EditorState>((set, get) => ({
   cropElementId: null,
   cropOrig: null,
   levelling: false,
+  sideTableOpen: true,
   compare: null,
   copiedLook: null,
   canvasTool: null,

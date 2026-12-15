@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { findSurface, useAsBackground } from '../../core';
 import { copyLook, duplicate, flip, group, levelPhoto, pasteLook, photosIn, remove, reorder, togglePin, toggleKeepCrop, toggleKeepRotation, toggleLock, ungroup } from '../elementActions';
 import { selectedIds, useEditor, type Selection } from '../store';
+import { toTable } from '../sideTableActions';
 import { Icon } from './Icon';
 import { RADIAL_RADIUS, RadialMenu } from './RadialMenu';
 import { photoRing, photosRing } from './photoMenu';
@@ -83,6 +84,8 @@ export function ContextMenu({ target, onClose, onEditText }: { target: MenuTarge
         <MenuItem icon="down" label="Send to back" onClick={goMulti(() => reorder(sel, 'back'))} />
         <div className="ctx-sep" />
         <MenuItem icon="copy" label="Duplicate" hint="⌘D" onClick={goMulti(() => duplicate(sel))} />
+        <MenuItem icon="paste" label="Copy to side table" hint="⌘C" onClick={goMulti(() => toTable(sel, false))} />
+        <MenuItem icon="right" label="Move to side table" hint="⌘X" onClick={goMulti(() => toTable(sel, true))} />
         <MenuItem icon="lock" label="Lock / unlock" hint="L" onClick={goMulti(() => toggleLock(sel, el))} />
         <MenuItem icon="trash" label="Delete" hint="⌫" danger onClick={goMulti(() => remove(sel, el))} />
       </div>
@@ -143,6 +146,8 @@ export function ContextMenu({ target, onClose, onEditText }: { target: MenuTarge
       <MenuItem icon="down" label="Send to back" onClick={go(() => reorder(sel, 'back'))} />
       <div className="ctx-sep" />
       <MenuItem icon="copy" label="Duplicate" hint="⌘D" onClick={go(() => duplicate(sel))} />
+      <MenuItem icon="paste" label="Copy to side table" hint="⌘C" onClick={go(() => toTable(sel, false))} />
+      <MenuItem icon="right" label="Move to side table" hint="⌘X" disabled={el.locked} onClick={go(() => toTable(sel, true))} />
       <MenuItem icon={el.locked ? 'unlock' : 'lock'} label={el.locked ? 'Unlock' : 'Lock'} hint="L" onClick={go(() => toggleLock(sel, el))} />
       <MenuItem icon="trash" label="Delete" hint="⌫" danger disabled={el.locked} onClick={go(() => remove(sel, el))} />
     </div>

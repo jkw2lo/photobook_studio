@@ -491,6 +491,8 @@ export interface BookDocument {
   textLooks?: SavedTextLook[];
   /** Guide lines shown on every spread (or on the poster's sheet). */
   guides?: Guide[];
+  /** Things set aside while rearranging, newest first (core/sideTable). Never printed. */
+  sideTable?: import('./sideTable').SideTableItem[];
 }
 
 /** A guide line to line things up with: `axis` 'x' is a vertical line at x = `mm`, 'y' a horizontal one. */

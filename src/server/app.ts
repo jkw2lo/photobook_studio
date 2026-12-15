@@ -3,7 +3,7 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { existsSync, statSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
-import { cleanArt, API_VERSION, SCHEMA_VERSION, UnknownSizeError, createBook, createPoster, posterSize, migrateDocument, type BookDocument, type PhotoAnalysis, type PhotoAsset, cleanOptions, newId, type ImageElement, type SavedPhoto, type SavedTemplate } from '../core';
+import { cleanArt, API_VERSION, SCHEMA_VERSION, UnknownSizeError, createBook, createPoster, posterSize, migrateDocument, photosOnTable, type BookDocument, type PhotoAnalysis, type PhotoAsset, cleanOptions, newId, type ImageElement, type SavedPhoto, type SavedTemplate } from '../core';
 import { Store, projectDuplicates, toPhotoAsset, type AssetRow } from './db';
 import { Importer, isInside, resolveFolder, scanFolder } from './importer';
 import { listTemplates, saveTemplates } from './templates';
@@ -588,5 +588,6 @@ function assetIdsInUse(doc: BookDocument): Set<string> {
     for (const e of s.elements) if (e.type === 'image' && e.assetId) ids.add(e.assetId);
     if (s.backgroundImage) ids.add(s.backgroundImage.assetId);
   }
+  for (const id of photosOnTable(doc)) ids.add(id);
   return ids;
 }

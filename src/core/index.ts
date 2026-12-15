@@ -10,6 +10,7 @@ export * from './templates';
 export * from './arrangements';
 export * from './curation';
 export * from './picks';
+export * from './sideTable';
 export * from './layout';
 export * from './generator';
 export * from './commands';

@@ -1,6 +1,7 @@
 import { GRADE_PRESETS, fillAreas, findSurface, gradeColor, setFramePhoto, updateElement, useAsBackground, type AreaId, type ImageElement } from '../../core';
 import { colourPhotos, copyLook, duplicate, fillTo, fitFrame, flip, group, levelPhoto, pasteLook, photosIn, remove, reorder, resetCrop, snapToFit, toggleLock, togglePin, turnPhoto, ungroup } from '../elementActions';
 import { useEditor, type Selection } from '../store';
+import { toTable } from '../sideTableActions';
 import type { RadialItem } from './RadialMenu';
 
 // What the right-click ring offers for a photo, or for several at once.
@@ -67,6 +68,7 @@ export function photoRing(sel: Selection, el: ImageElement): RadialItem[] {
     {
       id: 'reuse', label: 'Reuse', icon: 'copy', items: [
         { id: 'duplicate', label: 'Duplicate', icon: 'copy', run: () => duplicate(sel) },
+        { id: 'to-table', label: 'Side table', icon: 'right', disabled: off, run: () => toTable(sel, true) },
         { id: 'copy-look', label: 'Copy look', icon: 'sparkle', run: () => copyLook(sel) },
         { id: 'paste-look', label: 'Paste look', icon: 'paste', disabled: off || !st.copiedLook, run: () => pasteLook(sel) },
         { id: 'save', label: 'Save edit', icon: 'save', disabled: !asset || asset.missing, run: () => void st.saveEdited(el) },
