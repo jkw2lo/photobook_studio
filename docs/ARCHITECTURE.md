@@ -23,7 +23,7 @@ The repository was empty: no existing framework or structure to preserve. Enviro
                 │ imports pure functions          HTTP (127.0.0.1 only)
 ┌───────────────┴──────── src/core (pure TS) ─────┐   ┌──── src/server (Node) ─────┐
 │ model · geometry (crop/placement/DPI) · units   │◄──│ SQLite catalog + projects  │
-│ templates · styles · curation · generator       │   │ import jobs (background)   │
+│ templates · editions · styles · curation · gen. │   │ import jobs (background)   │
 │ preflight · commands · schema/migrations        │   │ media: hash, EXIF, thumbs, │
 └─────────────────────────────────────────────────┘   │   dHash, sharpness, HEIC   │
                                                       │ export: PDFKit + verify    │
@@ -33,6 +33,8 @@ The repository was empty: no existing framework or structure to preserve. Enviro
 **Decision: local Node server + browser UI now, Tauri later.** The brief suggests Tauri 2, but Rust is not installed. A Node process bound to `127.0.0.1` gives the same guarantees that matter (real filesystem paths, persistent SQLite, background processing, nothing leaves the machine) with one language. All domain logic lives in `src/core`, which imports nothing from Node, React, or the server — enforced by a test — so a Tauri shell can later host the same UI and call the same core.
 
 **Web version.** The same UI also ships as a static site (GitHub Pages) with the backend running in the browser: `src/web/api.ts` hands components whichever `Backend` the build selected (HTTP to this server, or IndexedDB + Web Workers). Code both sides need (PDF drawing and verification, outlines, the flipbook viewer) is in `src/shared`, which imports nothing from Node. See [WEB_VERSION.md](WEB_VERSION.md).
+
+**Book designs are made in the Design Lab first.** Every look (identity) is designed, rendered with real photos and critiqued in `design-lab/` before it reaches `src/core`. The six Editions (`src/core/editions.ts`) are the reference: each is a type pack, a theme plus three palettes, layouts generated from the identity's behaviour (bleed / quiet / plate / colour / butt / mat), an arrangement (its spread rhythm, `rare` designs that shouldn't repeat, and an `opening`: half-title on page 1, title spread on pages 2–3), curated covers and a book template. Process and rules: `CLAUDE.md`; findings: `docs/DESIGN_LAB.md`.
 
 **Why the generator runs in the client:** core is pure, so "Generate draft" is just another document command. That makes it undoable like any edit, and the server never needs to know about layouts.
 

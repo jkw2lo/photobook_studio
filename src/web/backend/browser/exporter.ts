@@ -29,18 +29,18 @@ export class BrowserExporter {
     return u;
   }
 
-  async pdf(doc: BookDocument, assets: WorkerAsset[], bleedMode?: 'all' | 'outer'): Promise<ExportResponse> {
+  async pdf(doc: BookDocument, assets: WorkerAsset[], bleedMode?: 'all' | 'outer', quality?: 'share' | 'good' | 'best'): Promise<ExportResponse> {
     const { safeTitle, stamp } = names(doc, 'photobook');
     if (doc.settings.product === 'poster') {
-      const r = await this.worker().call<PdfResult>('poster', doc, assets);
+      const r = await this.worker().call<PdfResult>('poster', doc, assets, quality);
       const file = `${safeTitle}-${stamp}-poster.pdf`;
       return { file, url: this.url(r.blob), bytes: r.bytes, verification: r.verification, issues: r.issues, textOverflow: r.textOverflow, durationMs: r.durationMs, bleedMode: r.bleedMode, cover: null };
     }
-    const r = await this.worker().call<PdfResult>('interior', doc, assets, bleedMode ? { bleedMode } : {});
+    const r = await this.worker().call<PdfResult>('interior', doc, assets, { ...(bleedMode ? { bleedMode } : {}), ...(quality ? { quality } : {}) });
     const file = `${safeTitle}-${stamp}-interior.pdf`;
     let cover: ExportResponse['cover'] = null;
     if (doc.cover) {
-      const c = await this.worker().call<PdfFile & { spineMm: number }>('cover', doc, assets);
+      const c = await this.worker().call<PdfFile & { spineMm: number }>('cover', doc, assets, quality);
       const coverFile = `${safeTitle}-${stamp}-cover.pdf`;
       cover = { file: coverFile, url: this.url(c.blob), bytes: c.bytes, spineMm: c.spineMm, verification: c.verification, textOverflow: c.textOverflow };
     }

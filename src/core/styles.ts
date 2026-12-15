@@ -1,8 +1,11 @@
 import type { BookStyle } from './model';
+import type { PageKind } from './mix';
 import { typePack } from './typography';
 
 // Style presets are pure data: they set book-wide design values and *bias* the generator
 // (template weights, density). They never restrict manual editing.
+
+export { DEFAULT_ACCENT } from './accent';
 
 export interface StylePreset {
   id: string;
@@ -20,6 +23,8 @@ export interface StylePreset {
   templateWeights: Record<string, number>;
   /** 'mosaic': pages with 2+ photos are laid out by the collage engine instead of fixed templates. */
   layoutMode?: 'templates' | 'mosaic';
+  /** Build-your-own: the kinds of page to deal photos onto, in proportion. */
+  kinds?: PageKind[];
 }
 
 export const STYLE_PRESETS: StylePreset[] = [

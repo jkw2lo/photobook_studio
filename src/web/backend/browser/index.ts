@@ -1,4 +1,4 @@
-import { UnknownSizeError, createBook, createPoster, fontFilePath, migrateDocument, posterSize, type BookDocument, type PhotoAsset } from '../../../core';
+import { UnknownSizeError, cleanOptions, createBook, createPoster, fontFilePath, migrateDocument, newId, posterSize, type BookDocument, type PhotoAsset, type SavedTemplate } from '../../../core';
 import { ApiError, type Backend, type ImportJob, type LinkedFolder, type ShelfFolder, type ShelfListing, type StorageInfo, type WebExtras } from '../types';
 import { backupProject, restoreProject } from './backup';
 import { BrowserStore, toPhotoAsset, type ProjectAssetRow } from './db';
@@ -360,10 +360,10 @@ export const browserBackend: Backend = {
     if (!(await c.store.removeLink(projectId, folder))) throw notFound('That folder is not linked');
     return linksOf(c, projectId);
   },
-  async syncLinks(projectId, inUseIds) {
+  async syncLinks(projectId, inUseIds, only) {
     const c = await ctx();
     const { doc } = await requireProject(c, projectId);
-    const folders = (await c.store.listLinks(projectId)).map((l) => l.folder);
+    const folders = (await c.store.listLinks(projectId)).map((l) => l.folder).filter((f) => !only?.length || only.includes(f));
     if (!folders.length) return { job: null };
     const inUse = assetIdsInUse(doc);
     for (const id of inUseIds) inUse.add(id);
@@ -397,6 +397,60 @@ export const browserBackend: Backend = {
     }
     return { relinked, stillMissing: missing.length - relinked };
   },
+
+  /** Take photos out of this project's library; photos on its pages (or in `inUse`) stay. */
+  async removeAssets(projectId, ids, inUseIds) {
+    const c = await ctx();
+    const { doc } = await requireProject(c, projectId);
+    const inUse = assetIdsInUse(doc);
+    for (const id of inUseIds) inUse.add(id);
+    let removed = 0;
+    let keptOnPages = 0;
+    for (const id of new Set(ids)) {
+      if (inUse.has(id)) keptOnPages++;
+      else {
+        await c.store.unlinkAsset(projectId, id);
+        removed++;
+      }
+    }
+    return { removed, keptOnPages };
+  },
+
+  // ---- templates of your own, kept with this browser's settings
+  async templates() {
+    const c = await ctx();
+    return (await c.store.getSetting<SavedTemplate[]>('savedTemplates')) ?? [];
+  },
+  async saveTemplate(t) {
+    const c = await ctx();
+    const name = String(t.name ?? '').trim().slice(0, 80);
+    if (!name) throw new ApiError(400, 'Give the template a name');
+    const all = (await c.store.getSetting<SavedTemplate[]>('savedTemplates')) ?? [];
+    const saved: SavedTemplate = { id: t.id && all.some((x) => x.id === t.id) ? t.id : newId(), name, options: cleanOptions({ ...t.options, name }) };
+    await c.store.setSetting('savedTemplates', [...all.filter((x) => x.id !== saved.id), saved]);
+    return saved;
+  },
+  async deleteTemplate(id) {
+    const c = await ctx();
+    const all = (await c.store.getSetting<SavedTemplate[]>('savedTemplates')) ?? [];
+    if (!all.some((x) => x.id === id)) throw notFound('Template not found');
+    await c.store.setSetting('savedTemplates', all.filter((x) => x.id !== id));
+    return { ok: true as const };
+  },
+
+  // ---- saved edits need the desktop app's image processing (supports.savedEdits is false)
+  savedPhotos: async () => [],
+  savePhoto: async () => {
+    throw new ApiError(501, 'Saving an edited photo needs the desktop app.');
+  },
+  useSavedPhoto: async () => {
+    throw new ApiError(501, 'Saved edits are in the desktop app.');
+  },
+  deleteSavedPhoto: async () => {
+    throw new ApiError(501, 'Saved edits are in the desktop app.');
+  },
+  savedThumbUrl: () => BLANK,
+  savedFileUrl: () => BLANK,
 
   // ---- the shelf
   shelf: async (path) => shelfListing(await ctx(), path),
@@ -441,10 +495,10 @@ export const browserBackend: Backend = {
   },
 
   // ---- export
-  async exportPdf(projectId, doc, bleedMode) {
+  async exportPdf(projectId, doc, bleedMode, quality) {
     const c = await ctx();
     const p = await requireProject(c, projectId);
-    return c.exporter.pdf(doc ? migrateDocument(doc) : p.doc, await exportAssets(c, projectId), bleedMode === 'outer' || bleedMode === 'all' ? bleedMode : undefined);
+    return c.exporter.pdf(doc ? migrateDocument(doc) : p.doc, await exportAssets(c, projectId), bleedMode === 'outer' || bleedMode === 'all' ? bleedMode : undefined, quality === 'share' || quality === 'good' || quality === 'best' ? quality : undefined);
   },
   async exportImage(projectId, doc, format, dpi) {
     const c = await ctx();
@@ -464,6 +518,9 @@ export const browserBackend: Backend = {
   thumbUrl: (assetId, size = 's') => thumbUrls.get(`${assetId}_${size}`) ?? thumbUrls.get(`${assetId}_s`) ?? BLANK,
   shelfPreviewUrl: (path) => path,
   downloadUrl: (url) => url,
+  // Photos turned into art are made by the desktop app's image server; here the photo shows plain.
+  artUrl: (assetId, size) => browserBackend.thumbUrl(assetId, size),
+  supports: { art: false, savedEdits: false, quit: false },
 };
 
 /** For tests: the store behind the backend. */

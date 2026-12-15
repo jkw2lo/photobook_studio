@@ -1,12 +1,15 @@
-import { useEffect, useState } from 'react';
-import { findSurface, innerBox, issueCounts, moveElements, panCrop, updateElement, zoomCropAt } from '../../core';
+import { useEffect, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
+import { COVER_INDEX, editPhotos, findSurface, innerBox, issueCounts, moveElements, panCrop, photoSize, tiltImage, updateElement, zoomCropAt } from '../../core';
+import { applyAreaTool, duplicate, group, remove, toggleLock, togglePin, ungroup, copyLook, pasteLook } from '../elementActions';
 import { isBrowserBackend } from '../api';
 import { isDemoProject } from '../demo/status';
-import { duplicate, group, remove, toggleLock, togglePin, ungroup } from '../elementActions';
+import { LIBRARY_WIDTH, setLibraryPrefs, tileColumns, useLibraryPrefs } from '../libraryPrefs';
 import { retrySave, selectedElement, selectedIds, useEditor } from '../store';
 import { Canvas } from './Canvas';
 import { ExportDialog } from './ExportDialog';
 import { FlipPreview } from './FlipPreview';
+import { MockupPreview } from './MockupPreview';
+import { QuitButton } from './QuitButton';
 import { Icon } from './Icon';
 import { Inspector } from './Inspector';
 import { Library } from './Library';
@@ -15,8 +18,11 @@ import { Overview } from './Overview';
 import { usePreflight } from './PreflightPanel';
 import { generateFirstCollage } from './PosterUI';
 import { generateFirstDraft } from './DraftPanel';
+import { Setup } from './Setup';
+import { GuidesMenu } from './GuidesMenu';
+import { useView } from '../viewPrefs';
 
-/** Books: Auto draft lives in the side panel's Draft tab; an empty book is drafted right away. */
+/** Books: Auto draft lives in the side panel's Layout › Draft; an empty book is drafted right away. */
 function focusAutoDraft() {
   const st = useEditor.getState();
   st.select(null);
@@ -36,15 +42,17 @@ function focusAutoCollage() {
 }
 
 export function Editor({ projectId }: { projectId: string }) {
+  const libPrefs = useLibraryPrefs();
   // Narrow selectors: the editor shell must not re-render (and re-render every panel) on each drag step.
   const loaded = useEditor((s) => !!s.doc);
   const loadError = useEditor((s) => s.loadError);
   const view = useEditor((s) => s.view);
-  const [dialog, setDialog] = useState<'export' | 'preview' | null>(null);
+  const [dialog, setDialog] = useState<'export' | 'preview' | 'mockup' | null>(null);
   const issues = usePreflight();
   const counts = issueCounts(issues);
   const assetsCount = useEditor((s) => s.assets.length);
-  const isEmpty = useEditor((s) => !!s.doc && s.doc.spreads.every((sp) => sp.elements.length === 0));
+  // Nothing on any page yet — nor on the cover, when that's what's showing.
+  const isEmpty = useEditor((s) => !!s.doc && s.doc.spreads.every((sp) => sp.elements.length === 0) && !(s.currentSpread === COVER_INDEX && s.doc.cover?.elements.length));
   const poster = useEditor((s) => s.doc?.settings.product === 'poster');
 
   useEffect(() => {
@@ -52,7 +60,9 @@ export function Editor({ projectId }: { projectId: string }) {
     return () => useEditor.getState().unload();
   }, [projectId]);
 
-  useKeyboard(dialog === null);
+  const setup = useEditor((s) => s.setup);
+
+  useKeyboard(dialog === null && !setup);
 
   if (loadError) {
     return (
@@ -69,13 +79,15 @@ export function Editor({ projectId }: { projectId: string }) {
   if (!loaded) return <div className="center-msg muted">Opening…</div>;
 
   return (
-    <div className="editor">
-      <TopBar onGenerate={poster ? focusAutoCollage : focusAutoDraft} onExport={() => setDialog('export')} onPreview={() => setDialog('preview')} />
+    <div className="editor" style={{ '--lib-w': `${libPrefs.width}px`, '--lib-cols': tileColumns(libPrefs) } as CSSProperties}>
+      <Library />
+      <LibraryResizer />
+      <div className="editor-main">
+      <TopBar onGenerate={poster ? focusAutoCollage : focusAutoDraft} onExport={() => setDialog('export')} onPreview={() => setDialog('preview')} onMockup={() => setDialog('mockup')} />
       <div className="workspace">
-        <Library />
         <main className="stage">
           {view === 'overview' ? <Overview /> : <Canvas />}
-          {isEmpty && view === 'spread' && (
+          {isEmpty && !setup && view === 'spread' && (
             <div className="stage-empty">
               <h3>{assetsCount ? `${assetsCount} photos ready` : 'Start by importing photos'}</h3>
               <p className="muted">
@@ -83,9 +95,12 @@ export function Editor({ projectId }: { projectId: string }) {
                   ? poster ? 'Let the app build a collage from your best photos, then refine it — or drag photos onto the sheet yourself.' : 'Let the app draft a complete book, then refine it — or drag photos onto the pages yourself.'
                   : `Use Import in the library. Photos never leave this ${isBrowserBackend ? 'device' : 'computer'}.`}
               </p>
+              <button className="btn btn-primary" onClick={() => useEditor.setState({ setup: { mode: 'guided', step: assetsCount ? 'kind' : 'photos' } })}>
+                <Icon name="sparkle" /> Guided setup
+              </button>
               {assetsCount > 0 && (
-                <button className="btn btn-primary" onClick={poster ? focusAutoCollage : focusAutoDraft}>
-                  <Icon name="sparkle" /> {poster ? 'Generate collage' : 'Generate first draft'}
+                <button className="btn" onClick={poster ? focusAutoCollage : focusAutoDraft}>
+                  {poster ? 'Generate collage' : 'Generate first draft'}
                 </button>
               )}
             </div>
@@ -94,14 +109,17 @@ export function Editor({ projectId }: { projectId: string }) {
         </main>
         <Inspector issueCount={counts} />
       </div>
+      {setup && <Setup key={`${projectId}:${setup.mode}`} />}
+      </div>
       <Toasts />
       {dialog === 'export' && <ExportDialog onClose={() => setDialog(null)} />}
       {dialog === 'preview' && <FlipPreview onClose={() => setDialog(null)} />}
+      {dialog === 'mockup' && <MockupPreview onClose={() => setDialog(null)} />}
     </div>
   );
 }
 
-function TopBar({ onGenerate, onExport, onPreview }: { onGenerate: () => void; onExport: () => void; onPreview: () => void }) {
+function TopBar({ onGenerate, onExport, onPreview, onMockup }: { onGenerate: () => void; onExport: () => void; onPreview: () => void; onMockup: () => void }) {
   const title = useEditor((s) => s.doc?.title ?? '');
   const demo = useEditor((s) => !!s.doc && isDemoProject(s.doc.id));
   const poster = useEditor((s) => s.doc?.settings.product === 'poster');
@@ -111,9 +129,8 @@ function TopBar({ onGenerate, onExport, onPreview }: { onGenerate: () => void; o
   const saveError = useEditor((s) => s.saveError);
   const view = useEditor((s) => s.view);
   const zoom = useEditor((s) => s.zoom);
-  const showGuides = useEditor((s) => s.showGuides);
   const st = useEditor.getState();
-  const saveLabel = { saved: 'Saved', dirty: 'Unsaved changes', saving: 'Saving…', error: 'Not saved', conflict: 'Saved elsewhere' }[saveState];
+  const saveLabel = { saved: 'Saved', dirty: 'Saving…', saving: 'Saving…', error: 'Not saved', conflict: 'Saved elsewhere' }[saveState];
   return (
     <header className="topbar">
       <div className="row">
@@ -136,7 +153,7 @@ function TopBar({ onGenerate, onExport, onPreview }: { onGenerate: () => void; o
             <button className={view === 'overview' ? 'on' : ''} onClick={() => st.setView('overview')} title="Whole book"><Icon name="grid" /></button>
           </div>
         )}
-        <button className={`icon-btn ${showGuides ? 'on' : ''}`} onClick={st.toggleGuides} title="Trim, bleed, safe-area and binding guides (G)"><Icon name="guides" /></button>
+        <GuidesMenu />
         {view === 'spread' && (
           <div className="zoom">
             <button className="icon-btn" onClick={() => st.setZoom(zoom / 1.25)} title="Zoom out">−</button>
@@ -147,8 +164,10 @@ function TopBar({ onGenerate, onExport, onPreview }: { onGenerate: () => void; o
       </div>
       <div className="row">
         <button className="btn" onClick={onPreview} title="Flip through it like a reader"><Icon name="eye" /> Preview</button>
+        <button className="btn" onClick={onMockup} title={poster ? 'See it framed on a wall, or as a postcard on a table' : 'See it as a print on a table'}><Icon name="image" /> In a room</button>
         <button className="btn" onClick={onGenerate}><Icon name="sparkle" /> {poster ? 'Auto collage' : 'Auto draft'}</button>
         <button className="btn btn-primary" onClick={onExport}><Icon name="download" /> Export PDF</button>
+        <QuitButton compact />
       </div>
     </header>
   );
@@ -185,10 +204,27 @@ function useKeyboard(enabled: boolean) {
       }
       if (e.key === 'Escape') {
         if (st.swapSource) return st.setSwapSource(null);
-        if (st.cropElementId) return st.setCrop(null);
+        if (st.canvasTool) return st.setCanvasTool(null);
+        if (st.levelling) return useEditor.setState({ levelling: false });
+        // Esc puts the photo back as it was; Enter (or Done) keeps the crop.
+        if (st.cropElementId) return st.cancelCrop();
         return st.select(null);
       }
+      if (st.canvasTool) {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          if (st.canvasTool.kind === 'area') return applyAreaTool(st.canvasTool);
+          return st.setCanvasTool(null);
+        }
+        return;
+      }
+      // ⌥⌘C / ⌥⌘V: copy a photo's look to another (Option changes the letter typed, so go by the key).
+      if (mod && e.altKey && (e.code === 'KeyC' || e.code === 'KeyV') && st.selection) {
+        e.preventDefault();
+        return e.code === 'KeyC' ? copyLook(st.selection) : pasteLook(st.selection);
+      }
       if (key === 'g' && !mod) return st.toggleGuides();
+      if (key === 'r' && !mod) return useView.getState().set({ rulers: !useView.getState().rulers });
       // Crop mode: arrows move the photo inside its frame, +/− zoom, Enter finishes.
       if (st.cropElementId && st.selection) {
         const found = findSurface(st.doc, st.selection.spreadId);
@@ -196,19 +232,24 @@ function useKeyboard(enabled: boolean) {
         const asset = el?.type === 'image' && el.assetId ? st.assetMap.get(el.assetId) : undefined;
         if (el?.type === 'image' && asset && found) {
           const box = innerBox(el);
-          const img = { w: asset.widthPx, h: asset.heightPx };
+          const img = photoSize(asset, el);
           const step = e.shiftKey ? 5 : 1;
           const moves: Record<string, [number, number]> = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
           const sid = found.surface.id;
           if (moves[e.key]) {
             e.preventDefault();
-            const crop = panCrop(box, img, el.crop, el.fit, moves[e.key][0], moves[e.key][1]);
+            const crop = panCrop(box, img, el.crop, el.fit, moves[e.key][0], moves[e.key][1], el.tiltDeg);
             return st.run('Adjust crop', (d) => updateElement(d, sid, el.id, { crop }));
           }
           if (e.key === '+' || e.key === '=' || e.key === '-' || e.key === '_') {
             e.preventDefault();
-            const crop = zoomCropAt(box, img, el.crop, el.fit, e.key === '-' || e.key === '_' ? 1 / 1.1 : 1.1, { x: box.w / 2, y: box.h / 2 });
+            const crop = zoomCropAt(box, img, el.crop, el.fit, e.key === '-' || e.key === '_' ? 1 / 1.1 : 1.1, { x: box.w / 2, y: box.h / 2 }, undefined, el.tiltDeg);
             return st.run('Zoom photo', (d) => updateElement(d, sid, el.id, { crop }));
+          }
+          // [ and ] level the photo, half a degree at a time.
+          if (e.key === '[' || e.key === ']') {
+            e.preventDefault();
+            return st.run('Level photo', (d) => editPhotos(d, sid, [el.id], (x) => tiltImage(x, (x.tiltDeg ?? 0) + (e.key === ']' ? 0.5 : -0.5))));
           }
           if (e.key === 'Enter') return st.setCrop(null);
         }
@@ -255,4 +296,48 @@ function useKeyboard(enabled: boolean) {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [enabled]);
+}
+
+/**
+ * The library's right edge: drag to make it wider (bigger photos and preview), double-click to put it
+ * back. Arrow keys work too, for anyone not using a mouse.
+ */
+function LibraryResizer() {
+  const { width } = useLibraryPrefs();
+  const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const start = width;
+    const handle = e.currentTarget;
+    handle.setPointerCapture(e.pointerId);
+    const move = (ev: PointerEvent) => setLibraryPrefs({ width: start + ev.clientX - startX });
+    // However the drag ends (released, cancelled, capture lost), stop following the pointer.
+    const end = () => {
+      handle.removeEventListener('pointermove', move);
+      handle.removeEventListener('pointerup', end);
+      handle.removeEventListener('pointercancel', end);
+      handle.removeEventListener('lostpointercapture', end);
+      document.body.classList.remove('resizing');
+    };
+    document.body.classList.add('resizing');
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', end);
+    handle.addEventListener('pointercancel', end);
+    handle.addEventListener('lostpointercapture', end);
+  };
+  return (
+    <div
+      className="library-resizer" role="separator" aria-orientation="vertical" aria-label="Library width" tabIndex={0}
+      aria-valuemin={LIBRARY_WIDTH.min} aria-valuemax={LIBRARY_WIDTH.max} aria-valuenow={width}
+      title="Drag to resize the library · double-click to reset"
+      onPointerDown={onPointerDown}
+      onDoubleClick={() => setLibraryPrefs({ width: LIBRARY_WIDTH.normal })}
+      onKeyDown={(e) => {
+        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+          e.preventDefault();
+          setLibraryPrefs({ width: width + (e.key === 'ArrowRight' ? 24 : -24) });
+        }
+      }}
+    />
+  );
 }

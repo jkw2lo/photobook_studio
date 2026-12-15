@@ -1,17 +1,20 @@
+import { artFile } from './art';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { existsSync, statSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
-import { API_VERSION, SCHEMA_VERSION, UnknownSizeError, createBook, createPoster, posterSize, migrateDocument, type BookDocument, type PhotoAnalysis, type PhotoAsset } from '../core';
-import { Store, toPhotoAsset, type AssetRow } from './db';
+import { cleanArt, API_VERSION, SCHEMA_VERSION, UnknownSizeError, createBook, createPoster, posterSize, migrateDocument, type BookDocument, type PhotoAnalysis, type PhotoAsset, cleanOptions, newId, type ImageElement, type SavedPhoto, type SavedTemplate } from '../core';
+import { Store, projectDuplicates, toPhotoAsset, type AssetRow } from './db';
 import { Importer, isInside, resolveFolder, scanFolder } from './importer';
+import { listTemplates, saveTemplates } from './templates';
+import { deleteSavedPhoto, listSavedPhotos, saveEditedPhoto, savedPath, savedPhoto, savedThumb } from './savedPhotos';
 import { createShelf, folderName, listShelf, setShelfRoot, shelfPreview, shelfRoot } from './shelf';
 import { textOutline } from './textOutline';
 import { listPlaces, placeOutline, suggestPlaces } from './places';
 import { exportFlipbook, type FlipbookSize } from './flipbook';
 import { exportPosterImage } from './imageExport';
 import { ALPHA_FORMATS, colorFeatures, existingThumb, hashFile, hasTransparency, isSupported, makeThumbnails, THUMB_SIZES, type ThumbSize } from './media';
-import { exportCoverPdf, exportPdf, exportPosterPdf, type ExportAsset, type ExportOptions } from './pdf';
+import { exportCoverPdf, exportPdf, exportPosterPdf, type ExportAsset, type ExportOptions, type ExportQuality } from './pdf';
 
 // HTTP API. Bound to 127.0.0.1 by main.ts — never reachable from the network.
 
@@ -20,7 +23,7 @@ export interface AppContext {
   importer: Importer;
 }
 
-export function createApp(dataDir: string, opts: { staticDir?: string; devWebUrl?: string; restart?: () => void } = {}) {
+export function createApp(dataDir: string, opts: { staticDir?: string; devWebUrl?: string; restart?: () => void; quit?: () => void } = {}) {
   const store = new Store(dataDir);
   const importer = new Importer(store);
   const app = express();
@@ -40,14 +43,19 @@ export function createApp(dataDir: string, opts: { staticDir?: string; devWebUrl
     Promise.resolve(fn(req, res)).catch(next);
 
   const isMissing = (r: AssetRow) => !existsSync(r.original_path);
-  const projectAssets = (projectId: string): PhotoAsset[] => store.projectAssetRows(projectId).map((r) => toPhotoAsset(r, isMissing(r)));
+  const projectAssets = (projectId: string): PhotoAsset[] => {
+    const rows = store.projectAssetRows(projectId);
+    const saved = store.getProject(projectId);
+    const dupOf = projectDuplicates(rows, saved ? assetIdsInUse(saved.doc) : new Set(), isMissing);
+    return rows.map((r) => ({ ...toPhotoAsset(r, isMissing(r)), exactDuplicateOf: dupOf.get(r.id) ?? null }));
+  };
   const requireProject = (id: string) => {
     const p = store.getProject(id);
     if (!p) throw new HttpError(404, 'Project not found');
     return p;
   };
 
-  app.get('/api/health', (_req, res) => res.json({ ok: true, dataDir, apiVersion: API_VERSION, schemaVersion: SCHEMA_VERSION, canRestart: !!opts.restart }));
+  app.get('/api/health', (_req, res) => res.json({ ok: true, dataDir, apiVersion: API_VERSION, schemaVersion: SCHEMA_VERSION, canRestart: !!opts.restart, canQuit: !!opts.quit }));
 
   // Restart onto the latest code (the editor's "server is out of date" banner). The custom header
   // can't be sent cross-site without a CORS preflight, which this server never grants.
@@ -56,6 +64,14 @@ export function createApp(dataDir: string, opts: { staticDir?: string; devWebUrl
     if (!opts.restart) return void res.status(409).json({ error: 'This server was started for development: restart it from its terminal.' });
     res.status(202).json({ ok: true });
     setTimeout(opts.restart, 150);
+  });
+
+  // Quit the app (the editor's Quit button). Same cross-site guard as restart.
+  app.post('/api/quit', (req, res) => {
+    if (req.get('x-photobook') !== '1') return void res.status(403).json({ error: 'Not allowed' });
+    if (!opts.quit) return void res.status(409).json({ error: 'This server was started for development: stop it from its terminal.' });
+    res.status(202).json({ ok: true });
+    setTimeout(opts.quit, 150);
   });
 
   // ---- projects
@@ -160,9 +176,23 @@ export function createApp(dataDir: string, opts: { staticDir?: string; devWebUrl
     const { rating, favorite, tags, excluded } = req.body ?? {};
     store.updateAssetUserFields(P(req).assetId, { rating, favorite, tags });
     if (excluded !== undefined) store.setExcluded(P(req).id, P(req).assetId, !!excluded);
-    const row = store.projectAssetRows(P(req).id).find((r) => r.id === P(req).assetId);
-    if (!row) throw new HttpError(404, 'Photo not in project');
-    res.json(toPhotoAsset(row, isMissing(row)));
+    const asset = projectAssets(P(req).id).find((a) => a.id === P(req).assetId);
+    if (!asset) throw new HttpError(404, 'Photo not in project');
+    res.json(asset);
+  }));
+
+  /**
+   * Take photos out of this book's library. Photos on a page (saved, or `inUse` from edits not saved
+   * yet) stay. Original files are never touched.
+   */
+  app.post('/api/projects/:id/assets/remove', wrap((req, res) => {
+    const { doc } = requireProject(P(req).id);
+    const ids = Array.isArray(req.body?.ids) ? (req.body.ids as unknown[]).filter((x): x is string => typeof x === 'string') : [];
+    const inUse = assetIdsInUse(doc);
+    if (Array.isArray(req.body?.inUse)) for (const id of req.body.inUse) if (typeof id === 'string') inUse.add(id);
+    const removable = ids.filter((id) => !inUse.has(id));
+    const removed = store.removeFromProject(P(req).id, removable);
+    res.json({ removed, keptOnPages: ids.length - removable.length });
   }));
 
   app.get('/api/assets/:id/thumb', wrap((req, res) => {
@@ -171,6 +201,25 @@ export function createApp(dataDir: string, opts: { staticDir?: string; devWebUrl
     if (!path) throw new HttpError(404, 'No thumbnail');
     res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
     res.sendFile(path);
+  }));
+
+  // A photo with an effect on it (cut paper, halftone…), at thumbnail size.
+  app.get('/api/assets/:id/art', wrap(async (req, res) => {
+    let fx: unknown;
+    try {
+      fx = JSON.parse(String(req.query.fx ?? ''));
+    } catch {
+      throw new HttpError(400, 'Unknown effect');
+    }
+    const art = cleanArt(fx);
+    if (!art) throw new HttpError(400, 'Unknown effect');
+    const size = (req.query.size === 'm' ? 'm' : 's') as ThumbSize;
+    // Shapes and dots need more pixels than a photo does to look clean, even small.
+    const path = existingThumb(dataDir, P(req).id, 'm');
+    if (!path) throw new HttpError(404, 'No thumbnail');
+    const made = await artFile(path, art, size === 'm' ? 1400 : 640, path.endsWith('.webp'));
+    res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
+    res.sendFile(made.path);
   }));
 
   // ---- text outlines (photos cut to the shape of a word)
@@ -204,7 +253,10 @@ export function createApp(dataDir: string, opts: { staticDir?: string; devWebUrl
     requireProject(P(req).id);
     const { folder, recursive } = req.body ?? {};
     if (!folder || typeof folder !== 'string') throw new HttpError(400, 'Choose a folder to import');
-    const job = importer.start(P(req).id, folder, recursive !== false);
+    const resolved = resolveFolder(folder);
+    // Remembered (not synced on its own) so it can be refreshed later.
+    if (existsSync(resolved) && statSync(resolved).isDirectory()) store.addLink(P(req).id, resolved, false);
+    const job = importer.start(P(req).id, resolved, recursive !== false);
     res.status(202).json(job);
   }));
 
@@ -223,6 +275,7 @@ export function createApp(dataDir: string, opts: { staticDir?: string; devWebUrl
       name: folderName(l.folder),
       exists: existsSync(l.folder),
       onShelf: isInside(l.folder, root),
+      auto: l.auto,
       syncedAt: l.syncedAt,
       assetIds: rows.filter((r) => isInside(r.original_path, l.folder)).map((r) => r.id),
     }));
@@ -243,7 +296,7 @@ export function createApp(dataDir: string, opts: { staticDir?: string; devWebUrl
     res.status(202).json(importer.start(P(req).id, folder));
   }));
 
-  /** Stop syncing a folder. Its photos stay in the library. */
+  /** Stop syncing (or forget) a folder. Its photos stay in the library. */
   app.delete('/api/projects/:id/links', wrap((req, res) => {
     requireProject(P(req).id);
     const folder = resolveFolder(String(req.query.folder ?? ''));
@@ -251,14 +304,89 @@ export function createApp(dataDir: string, opts: { staticDir?: string; devWebUrl
     res.json(linksOf(P(req).id));
   }));
 
-  /** Re-read every linked folder. `inUse` adds photos placed in edits not saved yet. */
+  /**
+   * Re-read every linked folder, or the given ones (refreshing a folder that was imported once).
+   * `inUse` adds photos placed in edits not saved yet.
+   */
   app.post('/api/projects/:id/links/sync', wrap((req, res) => {
     const { doc } = requireProject(P(req).id);
-    const folders = store.listLinks(P(req).id).map((l) => l.folder);
+    const known = store.listLinks(P(req).id);
+    const asked = Array.isArray(req.body?.folders) ? new Set((req.body.folders as unknown[]).filter((f): f is string => typeof f === 'string').map(resolveFolder)) : null;
+    const folders = known.filter((l) => (asked ? asked.has(l.folder) : l.auto)).map((l) => l.folder);
     if (!folders.length) return void res.json({ job: null });
     const inUse = assetIdsInUse(doc);
     if (Array.isArray(req.body?.inUse)) for (const id of req.body.inUse) if (typeof id === 'string') inUse.add(id);
     res.status(202).json({ job: importer.sync(P(req).id, folders, inUse) });
+  }));
+
+  // ---- templates of your own (shared by every book)
+  app.get('/api/templates', (_req, res) => res.json(listTemplates(store)));
+  app.post('/api/templates', wrap((req, res) => {
+    const { id, name, options } = req.body ?? {};
+    if (typeof name !== 'string' || !name.trim()) throw new HttpError(400, 'Give the template a name');
+    if (!options || typeof options !== 'object' || Array.isArray(options)) throw new HttpError(400, 'Nothing to save');
+    const list = listTemplates(store);
+    if (id !== undefined && !list.some((t) => t.id === id)) throw new HttpError(404, 'That template was deleted');
+    const label = name.trim().slice(0, 80);
+    const saved: SavedTemplate = { id: id ?? newId(), name: label, options: cleanOptions({ ...options, name: label }) };
+    saveTemplates(store, id === undefined ? [...list, saved] : list.map((t) => (t.id === id ? saved : t)));
+    res.status(id === undefined ? 201 : 200).json(saved);
+  }));
+  app.delete('/api/templates/:id', wrap((req, res) => {
+    const list = listTemplates(store);
+    if (!list.some((t) => t.id === P(req).id)) throw new HttpError(404, 'Template not found');
+    saveTemplates(store, list.filter((t) => t.id !== P(req).id));
+    res.json({ ok: true });
+  }));
+
+  // ---- edited photos saved for any project
+  const SHAPE = ['id', 'file', 'name', 'widthPx', 'heightPx', 'bytes', 'cutout', 'from', 'savedAt'] as const;
+  const publicSaved = (p: SavedPhoto): SavedPhoto => Object.fromEntries(SHAPE.map((k) => [k, p[k]])) as unknown as SavedPhoto;
+  const requireSaved = (req: Request) => {
+    const p = savedPhoto(store, P(req).id);
+    if (!p) throw new HttpError(404, 'That saved photo is gone');
+    return p;
+  };
+  app.get('/api/saved-photos', (_req, res) => res.json(listSavedPhotos(store).map(publicSaved)));
+  /** Save a photo as it looks in its frame (crop, cut-out, mirroring and its own colour). */
+  app.post('/api/projects/:id/saved-photos', wrap(async (req, res) => {
+    const { doc } = requireProject(P(req).id);
+    const el = req.body?.element as ImageElement | undefined;
+    const sized = (['widthMm', 'heightMm', 'borderMm'] as const).every((k) => typeof el?.[k] === 'number' && Number.isFinite(el[k]));
+    if (el?.type !== 'image' || !sized || !(el.widthMm > 0) || !(el.heightMm > 0) || !el.crop || typeof el.assetId !== 'string') throw new HttpError(400, 'Choose a photo to save');
+    const source = exportAssets(P(req).id).get(el.assetId);
+    if (!source) throw new HttpError(400, 'The original of this photo can’t be found, so it can’t be saved');
+    try {
+      res.status(201).json(publicSaved(await saveEditedPhoto(store, el, source, doc.title)));
+    } catch (e) {
+      throw new HttpError(422, e instanceof Error ? e.message : String(e));
+    }
+  }));
+  app.get('/api/saved-photos/:id/thumb', wrap(async (req, res) => {
+    res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
+    res.sendFile(await savedThumb(store, requireSaved(req)));
+  }));
+  app.get('/api/saved-photos/:id/file', wrap((req, res) => {
+    const p = requireSaved(req);
+    res.download(savedPath(store, p), p.file);
+  }));
+  app.delete('/api/saved-photos/:id', wrap((req, res) => {
+    if (!deleteSavedPhoto(store, P(req).id)) throw new HttpError(404, 'That saved photo is gone');
+    res.json({ ok: true });
+  }));
+  /** Add a saved photo to this project's library; answers with the photo. */
+  app.post('/api/projects/:projectId/saved-photos/:id/use', wrap(async (req, res) => {
+    const { projectId } = P(req);
+    requireProject(projectId);
+    const p = requireSaved(req);
+    const path = savedPath(store, p);
+    const job = await importer.wait(importer.startFiles(projectId, [path]).id);
+    const row = store.assetByPath(path);
+    // The same picture may already be here from another file: use that one.
+    const id = row && store.inProject(projectId, row.id) ? row.id : store.projectAssetsWithHash(projectId, await hashFile(path))[0]?.id;
+    if (!id) throw new HttpError(500, job.errors[0]?.error ?? 'Couldn’t add the photo');
+    if (p.capturedAt) store.setCapturedAt(id, p.capturedAt);
+    res.json(projectAssets(projectId).find((a) => a.id === id));
   }));
 
   // ---- the shelf (a shared folder of ready-sorted photos, offered to every book)
@@ -343,13 +471,14 @@ export function createApp(dataDir: string, opts: { staticDir?: string; devWebUrl
   app.post('/api/projects/:id/export', wrap(async (req, res) => {
     const p = requireProject(P(req).id);
     const doc = req.body?.doc ? migrateDocument(req.body.doc) : p.doc;
-    const options: ExportOptions = req.body?.bleedMode === 'outer' || req.body?.bleedMode === 'all' ? { bleedMode: req.body.bleedMode } : {};
+    const quality: ExportQuality = req.body?.quality === 'share' || req.body?.quality === 'good' ? req.body.quality : 'best';
+    const options: ExportOptions = { quality, ...(req.body?.bleedMode === 'outer' || req.body?.bleedMode === 'all' ? { bleedMode: req.body.bleedMode } : {}) };
     const assets = exportAssets(P(req).id);
     const safeTitle = doc.title.replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-').slice(0, 60) || 'photobook';
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
     if (doc.settings.product === 'poster') {
       const file = `${safeTitle}-${stamp}-poster.pdf`;
-      const result = await exportPosterPdf(doc, assets, join(dataDir, 'exports', file));
+      const result = await exportPosterPdf(doc, assets, join(dataDir, 'exports', file), quality);
       return void res.json({ ...result, file, url: `/api/exports/${encodeURIComponent(file)}`, cover: null });
     }
     const file = `${safeTitle}-${stamp}-interior.pdf`;
@@ -357,7 +486,7 @@ export function createApp(dataDir: string, opts: { staticDir?: string; devWebUrl
     let cover = null;
     if (doc.cover) {
       const coverFile = `${safeTitle}-${stamp}-cover.pdf`;
-      const c = await exportCoverPdf(doc, assets, join(dataDir, 'exports', coverFile));
+      const c = await exportCoverPdf(doc, assets, join(dataDir, 'exports', coverFile), quality);
       cover = { ...c, file: coverFile, url: `/api/exports/${encodeURIComponent(coverFile)}` };
     }
     res.json({ ...result, file, url: `/api/exports/${encodeURIComponent(file)}`, cover });

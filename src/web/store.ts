@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { CommandError, expandGroups, findSurface, reconcileCover, refreshContents, type BookDocument, type DraftReport, type PhotoAsset } from '../core';
+import { CommandError, copyPhotoEdits, expandGroups, findSurface, pastePhotoEdits, reconcileCover, refreshContents, updateElement, type BookDocument, type DraftReport, type ImageElement, type PhotoAsset, type PhotoEdits, type Rect, type SavedPhoto } from '../core';
 import { api, ApiError, type ImportJob, type LinkedFolder } from './api';
 
 // Editor state. The document is immutable; every committed edit pushes the previous document onto
@@ -14,6 +14,25 @@ export interface Selection {
   spreadId: string;
   elementId: string;
 }
+
+/** An on-canvas tool that takes over the pointer: moving the background photo, or marking where a
+ * collage's photos go — a box (`rect`) or a freeform outline (`shape`), as fractions of the sheet. */
+export type CanvasTool =
+  | { kind: 'background'; surfaceId: string }
+  | { kind: 'area'; surfaceId: string; mode: 'box' | 'free'; rect: Rect | null; shape: { x: number; y: number }[] | null }
+  /** Cutting a photo by hand: draw what to keep, or erase with a lasso or a round eraser. */
+  | { kind: 'cut'; surfaceId: string; elementId: string; mode: 'keep' | 'erase' | 'circle' };
+
+/** `step` is where it opens; the steps depend on the project (see components/Setup). */
+export interface SetupState {
+  mode: 'guided' | 'browse';
+  step: string;
+  /** Open on the build-your-own switches. */
+  build?: boolean;
+}
+
+/** Tabs of the side panel's Photo section. */
+export type PhotoPanelTab = 'photo' | 'colour' | 'effects' | 'cutout' | 'position';
 
 export interface Toast {
   id: number;
@@ -42,6 +61,15 @@ interface EditorState {
   multi: string[];
   currentSpread: number;
   cropElementId: string | null;
+  /** The photo as it was when cropping began (Esc puts it back). */
+  cropOrig: ImageElement | null;
+  /** While cropping: the next drag draws a line along the horizon, to level the photo. */
+  levelling: boolean;
+  /** Showing photos without their colour (the panel's "Hold for before"): whose colour is off. */
+  compare: 'photo' | 'page' | 'book' | null;
+  /** A photo's look (colour, gradient, border, shadow…), copied to put on others. */
+  copiedLook: PhotoEdits | null;
+  canvasTool: CanvasTool | null;
   swapSource: Selection | null;
   view: 'spread' | 'overview';
   showGuides: boolean;
@@ -56,11 +84,11 @@ interface EditorState {
   syncing: boolean;
   /** Bumped to bring the poster's Auto collage controls into view. */
   collageFocus: number;
-  /** Bumped to open the book's Draft tab. */
+  /** Guided setup (a new project) or the template browser, over the pages; null = closed. */
+  setup: SetupState | null;
+  /** Bumped to open the book's Layout › Draft. */
   draftFocus: number;
-  /** Bumped to open one of the photo panel's tabs. */
-  photoFocus: { tab: 'adjust' | 'cutout' | 'position'; n: number } | null;
-  /** Result of the last book draft, shown in the Draft tab. */
+  /** Result of the last book draft, shown in Layout › Draft. */
   draftReport: DraftReport | null;
   /** Photo shown in the library's preview pane. */
   previewAssetId: string | null;
@@ -88,16 +116,35 @@ interface EditorState {
   setZoom(z: number): void;
   toggleGuides(): void;
   setCrop(id: string | null): void;
+  /** Leave crop mode, undoing what changed since it began. */
+  cancelCrop(): void;
+  /** Crop the photo, ready to draw along its horizon. */
+  levelPhoto(id: string): void;
+  copyLook(el: ImageElement): void;
+  pasteLook(spreadId: string, ids: string[]): void;
+  setCanvasTool(tool: CanvasTool | null): void;
   setSwapSource(sel: Selection | null): void;
-  focusPhoto(tab: 'adjust' | 'cutout' | 'position'): void;
   refreshAssets(): Promise<void>;
   patchAsset(assetId: string, patch: { rating?: number; favorite?: boolean; excluded?: boolean }): Promise<void>;
   /** Import a folder; `link` also keeps it in sync from now on. */
   startImport(folder: string, opts?: { link?: boolean }): Promise<void>;
   refreshLinks(): Promise<void>;
-  /** Re-read the linked folders (at most every 20 s unless `force`), quietly unless something changed. */
-  syncLinks(opts?: { force?: boolean }): Promise<void>;
+  /** Re-read the linked folders (at most every 20 s unless `force`), quietly unless something changed.
+   * `folders` re-reads just those (imported folders included) and always reports back. */
+  syncLinks(opts?: { force?: boolean; folders?: string[] }): Promise<void>;
   unlinkFolder(folder: string): Promise<void>;
+  /** Take photos out of the library (those on a page stay). */
+  removeAssets(ids: string[]): Promise<{ removed: number; keptOnPages: number }>;
+  /** Edited photos saved for any project (newest first). */
+  savedPhotos: SavedPhoto[];
+  refreshSaved(): Promise<void>;
+  /** Save a photo as it looks in its frame, to use in any project. */
+  saveEdited(el: ImageElement): Promise<void>;
+  /** Add a saved photo to this project's library. */
+  useSaved(id: string): Promise<PhotoAsset | null>;
+  /** Opens the side panel's Photo section at a tab (bumped so the same tab can be asked for again). */
+  photoFocus: { tab: PhotoPanelTab; n: number } | null;
+  focusPhoto(tab: PhotoPanelTab): void;
   toast(kind: Toast['kind'], text: string): void;
   dismissToast(id: number): void;
 }
@@ -132,6 +179,11 @@ export const useEditor = create<EditorState>((set, get) => ({
   multi: [],
   currentSpread: 1,
   cropElementId: null,
+  cropOrig: null,
+  levelling: false,
+  compare: null,
+  copiedLook: null,
+  canvasTool: null,
   swapSource: null,
   view: 'spread',
   showGuides: true,
@@ -143,21 +195,26 @@ export const useEditor = create<EditorState>((set, get) => ({
   links: [],
   syncing: false,
   collageFocus: 0,
+  setup: null,
   draftFocus: 0,
-  photoFocus: null,
   draftReport: null,
   previewAssetId: null,
   toasts: [],
   loadError: null,
+  savedPhotos: [],
+  photoFocus: null,
 
   async load(projectId) {
-    set({ projectId, doc: null, loadError: null, past: [], future: [], selection: null, multi: [], cropElementId: null });
+    set({ projectId, doc: null, loadError: null, setup: null, past: [], future: [], selection: null, multi: [], cropElementId: null, canvasTool: null });
     try {
       const [{ doc, revision }, assets] = await Promise.all([api.getProject(projectId), api.assets(projectId)]);
       set({
         doc, revision, assets, assetMap: new Map(assets.map((a) => [a.id, a])),
         saveState: 'saved', lastSavedAt: Date.now(), currentSpread: doc.settings.product === 'poster' ? 0 : Math.min(1, doc.spreads.length - 1),
       });
+      // A project with nothing on its pages yet starts with the guided setup.
+      if (doc.spreads.every((s) => !s.elements.length)) set({ setup: { mode: 'guided', step: assets.length ? 'kind' : 'photos' } });
+      void get().refreshSaved();
       await get().refreshLinks();
       void get().syncLinks({ force: true });
     } catch (e) {
@@ -166,7 +223,7 @@ export const useEditor = create<EditorState>((set, get) => ({
   },
 
   unload() {
-    set({ projectId: null, doc: null, assets: [], assetMap: new Map(), past: [], future: [], importJob: null, links: [], syncing: false, draftReport: null });
+    set({ projectId: null, doc: null, setup: null, assets: [], assetMap: new Map(), past: [], future: [], importJob: null, links: [], syncing: false, draftReport: null });
   },
 
   run(label, fn) {
@@ -272,15 +329,48 @@ export const useEditor = create<EditorState>((set, get) => ({
     if (!doc) return;
     // -1 is the cover (books only); a poster has just its sheet.
     const min = doc.settings.product === 'poster' ? 0 : -1;
-    set({ currentSpread: Math.max(min, Math.min(doc.spreads.length - 1, i)), selection: null, multi: [], cropElementId: null, view: 'spread' });
+    set({ currentSpread: Math.max(min, Math.min(doc.spreads.length - 1, i)), selection: null, multi: [], cropElementId: null, canvasTool: null, view: 'spread' });
   },
 
-  setView: (view) => set({ view, selection: null, multi: [], cropElementId: null }),
+  setView: (view) => set({ view, selection: null, multi: [], cropElementId: null, canvasTool: null }),
   setZoom: (zoom) => set({ zoom: Math.max(0.5, Math.min(4, zoom)) }),
   toggleGuides: () => set((s) => ({ showGuides: !s.showGuides })),
-  setCrop: (cropElementId) => set({ cropElementId }),
+  setCrop(cropElementId) {
+    const { doc, selection, cropElementId: current } = get();
+    if (cropElementId === current) return;
+    const el = cropElementId && doc && selection ? findSurface(doc, selection.spreadId)?.surface.elements.find((e) => e.id === cropElementId) : undefined;
+    set({ cropElementId, levelling: false, cropOrig: el?.type === 'image' ? el : null, canvasTool: cropElementId ? null : get().canvasTool });
+  },
+
+  cancelCrop() {
+    const { doc, selection, cropElementId, cropOrig } = get();
+    set({ cropElementId: null, cropOrig: null, levelling: false });
+    if (!doc || !selection || !cropElementId || !cropOrig) return;
+    const el = findSurface(doc, selection.spreadId)?.surface.elements.find((e) => e.id === cropElementId);
+    if (!el || el.type !== 'image') return;
+    const was = ({ crop, fit, xMm, yMm, widthMm, heightMm, flipX, flipY, turn, tiltDeg, mask }: ImageElement) => ({ crop, fit, xMm, yMm, widthMm, heightMm, flipX, flipY, turn, tiltDeg, mask });
+    if (JSON.stringify(was(el)) === JSON.stringify(was(cropOrig))) return;
+    get().run('Cancel crop', (d) => updateElement(d, selection.spreadId, cropElementId, was(cropOrig)));
+  },
+
+  levelPhoto(id) {
+    get().setCrop(id);
+    set({ levelling: true });
+  },
+
+  copyLook(el) {
+    set({ copiedLook: copyPhotoEdits(el) });
+    get().toast('info', 'Look copied. Select other photos and paste it (⌥⌘V).');
+  },
+
+  pasteLook(spreadId, ids) {
+    const look = get().copiedLook;
+    if (!look) return get().toast('info', 'Copy a photo’s look first (⌥⌘C).');
+    get().run(ids.length > 1 ? `Paste look on ${ids.length} photos` : 'Paste look', (d) => pastePhotoEdits(d, spreadId, ids, look));
+  },
+
+  setCanvasTool: (canvasTool) => set(canvasTool ? { canvasTool, cropElementId: null, cropOrig: null, levelling: false, selection: null, multi: [] } : { canvasTool: null }),
   setSwapSource: (swapSource) => set({ swapSource }),
-  focusPhoto: (tab) => set((s) => ({ photoFocus: { tab, n: (s.photoFocus?.n ?? 0) + 1 } })),
 
   async refreshAssets() {
     const { projectId } = get();
@@ -315,13 +405,13 @@ export const useEditor = create<EditorState>((set, get) => ({
       }
     }
     await get().refreshAssets();
-    if (opts?.link) await get().refreshLinks();
+    await get().refreshLinks();
     if (job.status === 'failed') get().toast('error', job.errors[0]?.error ?? 'Import failed');
     else {
       const parts = [`Imported ${job.imported} photo${job.imported === 1 ? '' : 's'}`];
       if (job.alreadyInLibrary) parts.push(`${job.alreadyInLibrary} already in library`);
       if (job.moved) parts.push(`${plural(job.moved, 'moved photo')} found`);
-      if (job.exactDuplicates) parts.push(`${job.exactDuplicates} exact duplicate${job.exactDuplicates === 1 ? '' : 's'} flagged`);
+      if (job.exactDuplicates) parts.push(`${plural(job.exactDuplicates, 'exact duplicate')} skipped`);
       if (job.failed) parts.push(`${job.failed} could not be read`);
       if (opts?.link) parts.push('linked: new photos are added when you open the book');
       get().toast(job.failed ? 'error' : 'success', parts.join(' · '));
@@ -338,14 +428,15 @@ export const useEditor = create<EditorState>((set, get) => ({
 
   async syncLinks(opts) {
     const { projectId, links, syncing, importJob } = get();
-    if (!projectId || !links.length || syncing) return;
+    const asked = opts?.folders;
+    if (!projectId || syncing || !(asked ? asked.length : links.some((l) => l.auto))) return;
     // A visible import is already reading files; it will be picked up next time.
     if (importJob && (importJob.status === 'scanning' || importJob.status === 'running')) return;
-    if (!opts?.force && Date.now() - lastSyncAt < SYNC_INTERVAL_MS) return;
-    lastSyncAt = Date.now();
+    if (!asked && !opts?.force && Date.now() - lastSyncAt < SYNC_INTERVAL_MS) return;
+    if (!asked) lastSyncAt = Date.now();
     set({ syncing: true });
     try {
-      let { job } = await api.syncLinks(projectId, inUseIds(get().doc));
+      let { job } = await api.syncLinks(projectId, inUseIds(get().doc), asked);
       while (job && (job.status === 'scanning' || job.status === 'running')) {
         await new Promise((r) => setTimeout(r, 500));
         if (get().projectId !== projectId) return;
@@ -358,8 +449,11 @@ export const useEditor = create<EditorState>((set, get) => ({
       if (job.imported) parts.push(`${plural(job.imported, 'new photo')} added`);
       if (job.moved) parts.push(`${plural(job.moved, 'moved photo')} followed`);
       if (job.removed) parts.push(`${plural(job.removed, 'deleted photo')} taken out of the library`);
-      if (parts.length) get().toast('success', `Linked folders: ${parts.join(' · ')}`);
-      if (job.failed) get().toast('error', `Linked folders: ${plural(job.failed, 'photo')} could not be read`);
+      if (job.exactDuplicates && asked) parts.push(`${plural(job.exactDuplicates, 'duplicate')} skipped`);
+      const what = asked ? (asked.length === 1 ? (links.find((l) => l.folder === asked[0])?.name ?? 'Folder') : 'Folders') : 'Linked folders';
+      if (parts.length) get().toast('success', `${what}: ${parts.join(' · ')}`);
+      else if (asked) get().toast('info', `${what}: up to date — no new photos`);
+      if (job.failed) get().toast('error', `${what}: ${plural(job.failed, 'photo')} could not be read`);
     } catch (e) {
       get().toast('error', `Couldn't check linked folders: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
@@ -372,6 +466,49 @@ export const useEditor = create<EditorState>((set, get) => ({
     if (!projectId) return;
     const links = await api.unlinkFolder(projectId, folder);
     set({ links });
+  },
+
+  async removeAssets(ids) {
+    const { projectId } = get();
+    if (!projectId || !ids.length) return { removed: 0, keptOnPages: 0 };
+    const res = await api.removeAssets(projectId, ids, inUseIds(get().doc));
+    await get().refreshAssets();
+    await get().refreshLinks();
+    set((s) => (s.previewAssetId && !s.assetMap.has(s.previewAssetId) ? { previewAssetId: null } : {}));
+    return res;
+  },
+
+  focusPhoto: (tab) => set((s) => ({ photoFocus: { tab, n: (s.photoFocus?.n ?? 0) + 1 } })),
+
+  async refreshSaved() {
+    // A list that can't be read (an older server still running) just stays empty.
+    const savedPhotos = await api.savedPhotos().catch(() => null);
+    if (savedPhotos) set({ savedPhotos });
+  },
+
+  async saveEdited(el) {
+    const { projectId } = get();
+    if (!projectId || !el.assetId) return;
+    try {
+      const saved = await api.savePhoto(projectId, el);
+      set((s) => ({ savedPhotos: [saved, ...s.savedPhotos] }));
+      get().toast('success', `Saved “${saved.name}”. Find it under Saved edits in any project’s library.`);
+    } catch (e) {
+      get().toast('error', `Couldn’t save the photo: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  },
+
+  async useSaved(id) {
+    const { projectId } = get();
+    if (!projectId) return null;
+    try {
+      const asset = await api.useSavedPhoto(projectId, id);
+      await get().refreshAssets();
+      return get().assetMap.get(asset.id) ?? asset;
+    } catch (e) {
+      get().toast('error', `Couldn’t add the photo: ${e instanceof Error ? e.message : String(e)}`);
+      return null;
+    }
   },
 
   toast(kind, text) {
@@ -434,6 +571,19 @@ useEditor.subscribe((s, prev) => {
   if (s.doc !== prev.doc && s.saveState === 'dirty' && !s.gestureBase) schedule();
   if (prev.gestureBase && !s.gestureBase && s.saveState === 'dirty') schedule();
 });
+
+/** Save any pending changes now (before quitting). Resolves true once everything is saved. */
+export async function saveNow(): Promise<boolean> {
+  if (saveTimer) clearTimeout(saveTimer);
+  for (let i = 0; i < 40; i++) {
+    const st = useEditor.getState().saveState;
+    if (!useEditor.getState().doc || st === 'saved') return true;
+    if (st === 'error' || st === 'conflict') return false;
+    if (!saving) await flush();
+    else await new Promise((r) => setTimeout(r, 100));
+  }
+  return useEditor.getState().saveState === 'saved';
+}
 
 /** Retry after an error (network hiccup, server restart). */
 export function retrySave() {

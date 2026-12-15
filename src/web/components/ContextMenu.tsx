@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { supports } from '../api';
 import { findSurface, useAsBackground } from '../../core';
-import { duplicate, group, remove, reorder, togglePin, toggleKeepCrop, toggleKeepRotation, toggleLock, ungroup } from '../elementActions';
+import { copyLook, duplicate, flip, group, levelPhoto, pasteLook, photosIn, remove, reorder, togglePin, toggleKeepCrop, toggleKeepRotation, toggleLock, ungroup } from '../elementActions';
 import { selectedIds, useEditor, type Selection } from '../store';
 import { Icon } from './Icon';
 import { RADIAL_RADIUS, RadialMenu } from './RadialMenu';
@@ -30,7 +31,9 @@ export function ContextMenu({ target, onClose, onEditText }: { target: MenuTarge
     const els = findSurface(s.doc, target.sel.spreadId)?.surface.elements ?? [];
     const ids = selectedIds(s);
     const chosen = ids.length > 1 ? els.filter((e) => ids.includes(e.id)) : els.filter((e) => e.id === target.sel.elementId);
-    return chosen.length > 0 && chosen.every((e) => e.type === 'image' && !!e.assetId);
+    // A print's card and caption come along with its photo.
+    const photos = chosen.filter((e) => e.type === 'image' && !!e.assetId);
+    return photos.length > 0 && chosen.every((e) => photos.includes(e) || (!!e.groupId && photos.some((p) => p.groupId === e.groupId) && (e.decor || e.layoutPart || (e.type === 'text' && e.slot))));
   });
 
   // Keep it all on screen: the ring around the pointer (moved in from the edges), the list beside it.
@@ -63,7 +66,9 @@ export function ContextMenu({ target, onClose, onEditText }: { target: MenuTarge
 
   if (!el) return null;
   const { sel } = target;
-  const radial = ring && el.type === 'image' ? <RadialMenu x={ringAt.x} y={ringAt.y} items={count > 1 ? photosRing(sel) : photoRing(sel, el)} onClose={onClose} /> : null;
+  const ringPhotos = ring ? photosIn(sel) : [];
+  const ringItems = ringPhotos.length > 1 ? photosRing(sel) : ringPhotos.length ? photoRing({ ...sel, elementId: ringPhotos[0].id }, ringPhotos[0]) : null;
+  const radial = ringItems && <RadialMenu x={ringAt.x} y={ringAt.y} items={ringItems} onClose={onClose} />;
   if (count > 1) {
     const goMulti = (fn: () => void) => () => {
       fn();
@@ -129,6 +134,11 @@ export function ContextMenu({ target, onClose, onEditText }: { target: MenuTarge
       )}
       {photo && <MenuItem icon="crop" label="Adjust crop" hint="dbl-click" disabled={el.locked} onClick={go(() => setCrop(el.id))} />}
       {photo && <MenuItem icon="swap" label="Swap with…" disabled={el.locked} onClick={go(() => setSwapSource(sel))} />}
+      {photo && <MenuItem icon="flip-h" label="Mirror" disabled={el.locked} onClick={go(() => flip(sel, 'x'))} />}
+      {photo && <MenuItem icon="horizon" label="Level the horizon" disabled={el.locked} onClick={go(() => levelPhoto(sel, el))} />}
+      {photo && <MenuItem icon="copy" label="Copy look" hint="⌥⌘C" onClick={go(() => copyLook(sel))} />}
+      {photo && <MenuItem icon="paste" label="Paste look" hint="⌥⌘V" disabled={el.locked || !useEditor.getState().copiedLook} onClick={go(() => pasteLook(sel))} />}
+      {photo && supports.savedEdits && <MenuItem icon="save" label="Save edited photo" onClick={go(() => void useEditor.getState().saveEdited(el))} />}
       {el.type === 'text' && <MenuItem icon="text" label="Edit text" hint="dbl-click" disabled={el.locked} onClick={go(() => onEditText(el.id))} />}
       <MenuItem icon="front" label="Bring to front" onClick={go(() => reorder(sel, 'front'))} />
       <MenuItem icon="down" label="Send to back" onClick={go(() => reorder(sel, 'back'))} />

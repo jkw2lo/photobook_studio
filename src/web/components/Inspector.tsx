@@ -1,83 +1,356 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  COVER_INDEX, TEXT_ROLES, addChapter, applyMosaicLayout, nearestWeight, resetTextToStyle, roleLabel, saveTextAsRoleStyle, setTextRole, weightName, addTextAt, applyTemplate, defaultCrop, duplicateElement, duplicateSpread, effectiveDpi,
-  fitFrameToPhoto, fontFamily, insertSpreadAfter, isPrintable, removeElements, removeSpread, reorderElement, setFramePhoto,
-  setSpreadChapter, setSpreadLocked, setSurfaceBackground, shuffleSpreadLayout, spreadPagesLabel, templateName, updateElement,
-  MM_PER_PT, TEXT_QUICK_STYLES, useAsBackground, applyQuickStyle, estimateTextHeightMm, boldWeight, isBold, type BookDocument, type ImageElement, type TextElement, type TextRole,
+  COVER_INDEX, TEXT_ROLES, addChapter, nearestWeight, resetTextToStyle, roleLabel, saveTextAsRoleStyle, setTextRole, weightName, defaultCrop, mirrorCrop, duplicateSpread, editPhotos, photoEdited, plainPhoto, tiltImage, MAX_TILT, effectiveDpi,
+  fitFrameToPhoto, fontFamily, insertSpreadAfter, removeSpread, reorderElement, setFramePhoto,
+  setSpreadChapter, setSpreadLocked, setSurfaceBackground, shuffleSpreadLayout, spreadPagesLabel, updateElement, isNeutralGrade, fillAreas,
+  MM_PER_PT, TEXT_QUICK_STYLES, textBoxForDirection, findSurface, useAsBackground, applyQuickStyle, estimateTextHeightMm, boldWeight, isBold, type BookDocument, type ImageElement, type TextElement, type TextRole,
 } from '../../core';
-import { thumbUrl } from '../api';
-import { duplicate, remove, togglePin, toggleKeepCrop, toggleKeepRotation, toggleLock } from '../elementActions';
-import { selectedElement, useEditor } from '../store';
+import { thumbUrl, supports } from '../api';
+import { duplicate, fillTo, flip, levelPhoto, remove, snapToFit, turnPhoto, togglePin, toggleKeepCrop, toggleKeepRotation, toggleLock } from '../elementActions';
+import { selectedElement, useEditor, type PhotoPanelTab } from '../store';
 import { ColorInput } from './ColorInput';
-import { BookPanel } from './BookPanel';
+import { BookStyleSettings, PrintSettings, TextColorField, TitleFields, VersionHistory } from './BookPanel';
+import { BookTemplatePanel, TextPageNotice } from './BookTemplates';
+import { PosterTemplates } from './PosterTemplates';
+import { TypeSection } from './TypePanel';
 import { CoverPanel } from './CoverPanel';
 import { FontPicker } from './FontPicker';
-import { PosterPanel } from './PosterUI';
+import { PosterBackgroundPanel, PosterCollagePanel, PosterSheetPanel } from './PosterUI';
 import { DraftPanel } from './DraftPanel';
 import { CalendarControls } from './CalendarControls';
-import { OpacitySlider, PhotoAdjustControls, PhotoShapeControls, ShapeControls, TextEffects } from './DesignPanel';
-import { AddPanel, type AddSection } from './AddPanel';
+import { OpacitySlider, PhotoShapeControls, ShapeControls, TextEffects, TextFill } from './DesignPanel';
+import { CompareButton, GradeControls, PhotoAdjustControls } from './GradePanel';
+import { PhotoEffects } from './PhotoEffects';
+import { AddPanel, addSections, type AddSection } from './AddPanel';
 import { AlignTools, LayersPanel, MultiPanel } from './SelectionPanel';
 import { Icon } from './Icon';
 import { PreflightPanel } from './PreflightPanel';
-import { TemplatePicker } from './TemplatePicker';
+import { TextLooksPanel } from './TextLooks';
+import { StickersPanel } from './StickersPanel';
+import { PatternField } from './PatternField';
+import { LayoutChooser } from './LayoutChooser';
 
-type Tab = 'edit' | 'add' | 'draft' | 'book' | 'preflight';
+// The right-hand panel. Five sections across the top that never change name, each with its own
+// colour: Layout (the page or poster itself), Photo (the selected photo, and all photos), Text,
+// Elements (shapes and everything else you can place) and Print. Each section's tools sit on binder
+// tabs joined to the sheet below. Layers sit underneath, in a dock whose height you drag.
 
-/** Sub-tabs within each kind of element panel (remembered per kind while you work). */
-type Sub = { image: 'photo' | 'adjust' | 'cutout' | 'position'; text: 'text' | 'effects' | 'position'; shape: 'shape' | 'position'; calendar: 'calendar' | 'position' };
-const DEFAULT_SUB: Sub = { image: 'photo', text: 'text', shape: 'shape', calendar: 'calendar' };
+type Section = 'layout' | 'photo' | 'text' | 'elements' | 'print';
+type PosterTab = 'collage' | 'templates' | 'background' | 'sheet';
+type BookTab = 'page' | 'draft' | 'templates' | 'style';
+type PhotoTab = PhotoPanelTab;
+type TextTab = 'add' | 'looks' | 'text' | 'effects' | 'position' | 'type';
+type ElementsTab = 'selected' | Exclude<AddSection, 'text'> | 'stickers';
+type PrintTab = 'preflight' | 'setup' | 'versions';
+
+const SECTIONS: { id: Section; label: string; icon: string; title: string }[] = [
+  { id: 'layout', label: 'Layout', icon: 'layout', title: 'Layout: pages, drafts, templates and the overall style' },
+  { id: 'photo', label: 'Photo', icon: 'image', title: 'Photo: crop, level, colour and cut out photos, and set the colour of them all' },
+  { id: 'text', label: 'Text', icon: 'text', title: 'Text: add and edit text, finished looks, and fonts for the whole project' },
+  { id: 'elements', label: 'Elements', icon: 'shape', title: 'Elements: shapes, stickers, calendars, maps and ready-made pages' },
+  { id: 'print', label: 'Print', icon: 'printer', title: 'Print: check for problems, print settings and version history' },
+];
+
+/** Tabs that act on the selected text box, so they wait until there is one. */
+const TEXT_SELECTION_TABS: readonly TextTab[] = ['text', 'effects', 'position'];
+
+interface BinderTab<T extends string> {
+  id: T;
+  label: string;
+  title?: string;
+  dim?: boolean;
+  disabled?: boolean;
+  pill?: React.ReactNode;
+}
+
+function BinderTabs<T extends string>({ items, value, onChange, label }: { items: BinderTab<T>[]; value: T; onChange: (v: T) => void; label: string }) {
+  return (
+    <div className="binder-tabs" role="tablist" aria-label={label}>
+      {items.map((x) => (
+        <button key={x.id} role="tab" aria-selected={value === x.id} disabled={x.disabled} title={x.title} className={`${value === x.id ? 'on' : ''} ${x.dim ? 'dim' : ''}`} onClick={() => onChange(x.id)}>
+          <span className="binder-label">{x.label}</span>
+          {x.pill}
+        </button>
+      ))}
+    </div>
+  );
+}
 
 export function Inspector({ issueCount }: { issueCount: { error: number; warning: number } }) {
-  const [tab, setTab] = useState<Tab>('edit');
-  const [sub, setSub] = useState<Sub>(DEFAULT_SUB);
-  const [addSection, setAddSection] = useState<AddSection>('text');
+  const [section, setSection] = useState<Section>('layout');
+  const [posterTab, setPosterTab] = useState<PosterTab>('collage');
+  const [bookTab, setBookTab] = useState<BookTab>('page');
+  const [photoTab, setPhotoTab] = useState<PhotoTab>('photo');
+  const [textTab, setTextTab] = useState<TextTab>('add');
+  const [elementsTab, setElementsTab] = useState<ElementsTab>('shapes');
+  const [printTab, setPrintTab] = useState<PrintTab>('preflight');
   const selected = useEditor(selectedElement);
   const multiCount = useEditor((s) => s.multi.length);
   const onCover = useEditor((s) => s.currentSpread === COVER_INDEX);
   const poster = useEditor((s) => s.doc?.settings.product === 'poster');
+  const doc = useEditor((s) => s.doc)!;
+  const index = useEditor((s) => s.currentSpread);
   const collageFocus = useEditor((s) => s.collageFocus);
   const draftFocus = useEditor((s) => s.draftFocus);
+  const photoFocus = useEditor((s) => s.photoFocus);
+  const photoSelected = multiCount <= 1 && selected?.type === 'image';
+  // Several photos (and nothing else) selected: adjust them together in Photo › Adjust.
+  const photosSelected = useEditor((s) => {
+    if (s.multi.length < 2 || !s.doc || !s.selection) return false;
+    const els = findSurface(s.doc, s.selection.spreadId)?.surface.elements ?? [];
+    return s.multi.every((id) => els.find((e) => e.id === id)?.type === 'image');
+  });
+  const textSelected = multiCount <= 1 && selected?.type === 'text';
+  // Shapes, calendars, maps, and any selection of several things that aren't all photos.
+  const otherSelected = !!selected && !photoSelected && !photosSelected && !textSelected;
+
   useEffect(() => {
-    if (collageFocus) setTab('edit');
+    if (!collageFocus) return;
+    setSection('layout');
+    setPosterTab('collage');
   }, [collageFocus]);
   useEffect(() => {
-    if (draftFocus) setTab('draft');
+    if (!draftFocus) return;
+    setSection('layout');
+    setBookTab('draft');
   }, [draftFocus]);
-  // Posters have no Draft tab (Auto collage lives in the Poster panel).
-  useEffect(() => {
-    if (poster && tab === 'draft') setTab('edit');
-  }, [poster, tab]);
-  useEffect(() => {
-    if (selected) setTab('edit');
-  }, [selected?.id]);
-  const photoFocus = useEditor((s) => s.photoFocus);
   useEffect(() => {
     if (!photoFocus) return;
-    setTab('edit');
-    setSub((s) => ({ ...s, image: photoFocus.tab }));
+    setSection('photo');
+    setPhotoTab(photoFocus.tab);
   }, [photoFocus]);
+  // Selecting something brings up its controls: photos in Photo, text in Text, the rest in Elements.
+  // Clicking away goes back to the section you were on, if the selection is what switched it.
+  const returnTo = useRef<{ from: Section; to: Section } | null>(null);
+  useEffect(() => {
+    if (!selected) {
+      const r = returnTo.current;
+      returnTo.current = null;
+      if (r) setSection((t) => (t === r.to ? r.from : t));
+      return;
+    }
+    const to: Section = photoSelected || photosSelected ? 'photo' : textSelected ? 'text' : 'elements';
+    // Tabs that already work on the selection stay put; the others give way to the editing controls.
+    if (photosSelected) setPhotoTab((t) => (t === 'position' || t === 'effects' ? t : 'colour'));
+    else if (photoSelected) { /* every Photo tab works on the selected photo */ }
+    else if (textSelected) setTextTab((t) => (t === 'add' || t === 'type' ? 'text' : t));
+    else setElementsTab('selected');
+    setSection((t) => {
+      if (t !== to) returnTo.current = { from: returnTo.current?.from ?? t, to };
+      return to;
+    });
+  }, [selected?.id, multiCount > 1, photosSelected]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!otherSelected) setElementsTab((e) => (e === 'selected' ? 'shapes' : e));
+  }, [otherSelected]);
+
+  const layoutTabs: BinderTab<string>[] = poster
+    ? [{ id: 'collage', label: 'Collage' }, { id: 'templates', label: 'Templates' }, { id: 'background', label: 'Background' }, { id: 'sheet', label: 'Sheet' }]
+    : [{ id: 'page', label: onCover ? 'Cover' : 'Page' }, { id: 'draft', label: 'Draft' }, { id: 'templates', label: 'Templates' }, { id: 'style', label: 'Style' }];
+  const photoTabs: BinderTab<PhotoTab>[] = [
+    { id: 'photo', label: 'Crop', dim: !photoSelected },
+    { id: 'colour', label: 'Colour', title: photoSelected || photosSelected ? `Colour of the selected photo${photosSelected ? 's' : ''}` : `Colour of the photos on the ${poster ? 'poster' : 'spread or in the book'}` },
+    { id: 'effects', label: 'Effects', title: 'Border, shadow, soft edges', dim: !photoSelected && !photosSelected },
+    { id: 'cutout', label: 'Cut-out', dim: !photoSelected },
+    { id: 'position', label: 'Position', dim: !photoSelected && !photosSelected },
+  ];
+  const needsText = textSelected ? undefined : 'Select a text box first';
+  const textTabs: BinderTab<TextTab>[] = [
+    { id: 'add', label: 'Add' },
+    { id: 'looks', label: 'Looks' },
+    { id: 'text', label: 'Edit', disabled: !textSelected, title: needsText },
+    { id: 'effects', label: 'Effects', disabled: !textSelected, title: needsText },
+    { id: 'position', label: 'Position', disabled: !textSelected, title: needsText },
+    { id: 'type', label: 'Type', title: 'Fonts and text styles for the whole project' },
+  ];
+  // Without a text box selected, its tabs are off: show Add rather than a dead end.
+  const shownTextTab: TextTab = !textSelected && TEXT_SELECTION_TABS.includes(textTab) ? 'add' : textTab;
+  const elementTabs: BinderTab<ElementsTab>[] = [
+    ...(otherSelected ? [{ id: 'selected' as const, label: 'Selected' }] : []),
+    ...addSections(doc, index).flatMap((x): BinderTab<ElementsTab>[] => {
+      if (x.id === 'text') return [];
+      if (x.id === 'shapes') return [{ id: x.id, label: x.label }, { id: 'stickers', label: 'Stickers' }];
+      return [{ id: x.id, label: x.label }];
+    }),
+  ];
+  const shownElementsTab: ElementsTab = elementTabs.some((x) => x.id === elementsTab) ? elementsTab : 'shapes';
+  const printTabs: BinderTab<PrintTab>[] = [
+    {
+      id: 'preflight', label: 'Preflight',
+      pill: issueCount.error > 0 ? <span className="pill pill-error">{issueCount.error}</span> : issueCount.warning > 0 ? <span className="pill pill-warn">{issueCount.warning}</span> : <span className="pill pill-ok"><Icon name="check" size={11} /></span>,
+    },
+    { id: 'setup', label: 'Setup' },
+    { id: 'versions', label: 'Versions' },
+  ];
+
+  const layoutTab = poster ? posterTab : bookTab;
   return (
-    <aside className="inspector">
-      <div className="tabs">
-        <button className={tab === 'edit' ? 'on' : ''} onClick={() => setTab('edit')}>{multiCount > 1 ? 'Selection' : selected ? ({ image: 'Photo', text: 'Text', shape: 'Shape', calendar: 'Calendar' } as const)[selected.type] : poster ? 'Poster' : onCover ? 'Cover' : 'Spread'}</button>
-        <button className={tab === 'add' ? 'on' : ''} onClick={() => setTab('add')} title="Add text, shapes, icons, calendars, maps and page designs"><Icon name="plus" size={13} /> Add</button>
-        {!poster && <button className={tab === 'draft' ? 'on' : ''} onClick={() => setTab('draft')}>Draft</button>}
-        <button className={tab === 'book' ? 'on' : ''} onClick={() => setTab('book')}>{poster ? 'Print' : 'Book'}</button>
-        <button className={tab === 'preflight' ? 'on' : ''} onClick={() => setTab('preflight')}>
-          Preflight
-          {issueCount.error > 0 ? <span className="pill pill-error">{issueCount.error}</span> : issueCount.warning > 0 ? <span className="pill pill-warn">{issueCount.warning}</span> : <span className="pill pill-ok"><Icon name="check" size={11} /></span>}
-        </button>
+    <aside className={`inspector section-${section}`}>
+      <div className="section-head">
+        <div className="section-cards" role="tablist" aria-label="Sections">
+          {SECTIONS.map((x) => (
+            <button key={x.id} role="tab" aria-selected={section === x.id} title={x.title} className={`section-card section-${x.id} ${section === x.id ? 'on' : ''}`} onClick={() => { returnTo.current = null; setSection(x.id); }}>
+              <span className="section-icon"><Icon name={x.icon} size={16} /></span>
+              <span className="section-label">{x.label}</span>
+              {x.id === 'print' && issueCount.error > 0 && <span className="pill pill-error">{issueCount.error}</span>}
+              {x.id === 'print' && issueCount.error === 0 && issueCount.warning > 0 && <span className="pill pill-warn">{issueCount.warning}</span>}
+            </button>
+          ))}
+        </div>
+        {section === 'layout' && <BinderTabs label="Layout" items={layoutTabs} value={layoutTab} onChange={(v) => (poster ? setPosterTab(v as PosterTab) : setBookTab(v as BookTab))} />}
+        {section === 'photo' && <BinderTabs label="Photo" items={photoTabs} value={photoTab} onChange={setPhotoTab} />}
+        {section === 'text' && <BinderTabs label="Text" items={textTabs} value={shownTextTab} onChange={setTextTab} />}
+        {section === 'elements' && <BinderTabs label="Elements" items={elementTabs} value={shownElementsTab} onChange={setElementsTab} />}
+        {section === 'print' && <BinderTabs label="Print" items={printTabs} value={printTab} onChange={setPrintTab} />}
       </div>
       <div className="inspector-body">
-        {tab === 'edit' && (multiCount > 1 ? <MultiPanel /> : selected ? <ElementPanel sub={sub} setSub={setSub} /> : poster ? <PosterPanel /> : onCover ? <CoverPanel /> : <SpreadPanel />)}
-        {tab === 'add' && <AddPanel section={addSection} onSection={setAddSection} />}
-        {tab === 'edit' && <LayersPanel />}
-        {tab === 'draft' && <DraftPanel />}
-        {tab === 'book' && <BookPanel />}
-        {tab === 'preflight' && <PreflightPanel />}
+        {section === 'layout' && poster && posterTab === 'collage' && <PosterCollagePanel />}
+        {section === 'layout' && poster && posterTab === 'templates' && <div className="stack"><TitleFields /><div className="section-title">Templates</div><PosterTemplates /></div>}
+        {section === 'layout' && poster && posterTab === 'background' && <PosterBackgroundPanel />}
+        {section === 'layout' && poster && posterTab === 'sheet' && <PosterSheetPanel />}
+        {section === 'layout' && !poster && bookTab === 'page' && (onCover ? <CoverPanel /> : <SpreadPanel />)}
+        {section === 'layout' && !poster && bookTab === 'draft' && <DraftPanel />}
+        {section === 'layout' && !poster && bookTab === 'templates' && <BookTemplatePanel />}
+        {section === 'layout' && !poster && bookTab === 'style' && <BookStyleSettings />}
+
+        {section === 'photo' && photoTab === 'colour' && <ColourPanel />}
+        {section === 'photo' && photoTab !== 'colour' && photosSelected && (
+          photoTab === 'position' ? <MultiPanel /> : photoTab === 'effects' ? <SelectedPhotosEffects /> : (
+            <div className="panel-empty">
+              <Icon name="image" size={22} />
+              <p>{multiCount} photos selected. Change them together in Colour and Effects, line them up in Position, or click one photo to crop or cut it.</p>
+            </div>
+          )
+        )}
+        {section === 'photo' && photoTab !== 'colour' && !photosSelected && (photoSelected ? <ElementPanel photoTab={photoTab} /> : (
+          <div className="panel-empty">
+            <Icon name="image" size={22} />
+            <p>Click a photo on the {poster ? 'sheet' : 'page'} to crop, level, colour or cut it out.</p>
+            <p className="muted small">Shift-click several photos to edit them together. Colour for a whole {poster ? 'poster' : 'page or book'} is on the Colour tab.</p>
+          </div>
+        ))}
+
+        {section === 'text' && shownTextTab === 'add' && <AddPanel section="text" />}
+        {section === 'text' && shownTextTab === 'looks' && <TextLooksPanel />}
+        {section === 'text' && shownTextTab === 'type' && <div className="stack"><TextColorField /><TypeSection /></div>}
+        {section === 'text' && (shownTextTab === 'text' || shownTextTab === 'effects' || shownTextTab === 'position') && <ElementPanel textTab={shownTextTab} />}
+
+        {section === 'elements' && shownElementsTab === 'selected' && (multiCount > 1 ? <MultiPanel /> : <ElementPanel />)}
+        {section === 'elements' && shownElementsTab === 'stickers' && <StickersPanel />}
+        {section === 'elements' && shownElementsTab !== 'selected' && shownElementsTab !== 'stickers' && <AddPanel section={shownElementsTab} />}
+
+        {section === 'print' && printTab === 'preflight' && <PreflightPanel />}
+        {section === 'print' && printTab === 'setup' && <div className="stack"><PrintSettings /></div>}
+        {section === 'print' && printTab === 'versions' && <VersionHistory />}
       </div>
+      <LayersDock />
     </aside>
+  );
+}
+
+type ColourScope = 'photo' | 'page' | 'book';
+
+/**
+ * Photo › Colour. Like the rest of the Photo section it works on the selected photo(s); the page
+ * and the whole book are a choice you make, never what you get by surprise.
+ */
+function ColourPanel() {
+  const doc = useEditor((s) => s.doc)!;
+  const index = useEditor((s) => s.currentSpread);
+  const assets = useEditor((s) => s.assetMap);
+  const sel = useEditor((s) => s.selection);
+  const multi = useEditor((s) => s.multi);
+  const poster = doc.settings.product === 'poster';
+  const surface = index === COVER_INDEX ? doc.cover : doc.spreads[index];
+  const chosen = sel ? (multi.length ? multi : [sel.elementId]) : [];
+  const els = sel ? (findSurface(doc, sel.spreadId)?.surface.elements ?? []).filter((e) => chosen.includes(e.id)) : [];
+  // Only a selection that is all photos; an empty frame has no colours to change.
+  const photos = els.length && els.every((e) => e.type === 'image' && e.assetId) ? els.filter((e): e is ImageElement => e.type === 'image') : [];
+  const key = photos.map((e) => e.id).join('|');
+  const [picked, setPicked] = useState<{ key: string; scope: ColourScope } | null>(null);
+  const wide: ColourScope = poster || !surface ? 'book' : 'page';
+  // Selecting a photo always starts with that photo.
+  const scope: ColourScope = picked?.key === key ? picked.scope : photos.length ? 'photo' : wide;
+  const pick = (to: ColourScope) => setPicked({ key, scope: to });
+
+  const one = photos.length === 1 ? photos[0] : undefined;
+  const asset = one?.assetId ? assets.get(one.assetId) : undefined;
+  const pageName = index === COVER_INDEX ? 'cover' : 'spread';
+  const whole = poster ? 'poster' : 'book';
+  const says = scope === 'photo'
+    ? (one ? `Only this photo changes${asset ? ` — ${asset.fileName}` : ''}.` : `Only the ${photos.length} selected photos change.`)
+    : scope === 'page' ? `Every photo on this ${pageName} changes.` : `Every photo in the ${whole} changes.`;
+  const alsoOn = scope === 'photo' ? [!poster && !isNeutralGrade(surface?.grade) ? `this ${pageName}` : '', !isNeutralGrade(doc.grade) ? `the whole ${whole}` : ''].filter(Boolean) : [];
+  return (
+    <div className="stack colour-panel">
+      <div className="field">
+        <span>Colour for</span>
+        <div className="seg seg-wide" role="radiogroup" aria-label="Colour for">
+          <button role="radio" aria-checked={scope === 'photo'} className={scope === 'photo' ? 'on' : ''} disabled={!photos.length} title={photos.length ? undefined : 'Select a photo first'} onClick={() => pick('photo')}>{photos.length > 1 ? `${photos.length} photos` : 'This photo'}</button>
+          {!poster && <button role="radio" aria-checked={scope === 'page'} className={scope === 'page' ? 'on' : ''} disabled={!surface} onClick={() => pick('page')}>This {pageName}{!isNeutralGrade(surface?.grade) ? ' ●' : ''}</button>}
+          <button role="radio" aria-checked={scope === 'book'} className={scope === 'book' ? 'on' : ''} onClick={() => pick('book')}>Whole {whole}{!isNeutralGrade(doc.grade) ? ' ●' : ''}</button>
+        </div>
+      </div>
+      {/* Stays in view, so "before" is at hand whichever slider you're on. */}
+      <div className="colour-bar">
+        <p className="colour-scope small" role="status">{says}</p>
+        <CompareButton scope={scope} />
+      </div>
+      {scope === 'photo' && photos.length > 0 && sel && <PhotoAdjustControls key={key} photos={photos} spreadId={sel.spreadId} />}
+      {scope === 'page' && surface && <GradeControls key={surface.id} surfaceId={surface.id} />}
+      {scope === 'book' && <GradeControls key="book" />}
+      {alsoOn.length > 0 && (
+        <p className="muted small">
+          The colour set for {alsoOn.join(' and ')} shows on this photo too. <button className="link small" onClick={() => pick(alsoOn[0].startsWith('this') ? 'page' : 'book')}>Change that</button>
+        </p>
+      )}
+    </div>
+  );
+}
+
+const LAYERS_KEY = 'photobook:layersHeight';
+
+/** Layers under the panel; drag the divider to give either more room. */
+function LayersDock() {
+  const [height, setHeight] = useState(() => {
+    try {
+      return Number(localStorage.getItem(LAYERS_KEY)) || 180;
+    } catch {
+      return 180;
+    }
+  });
+  const ref = useRef<HTMLDivElement>(null);
+  const onDown = (e: React.PointerEvent) => {
+    const panel = ref.current?.parentElement;
+    if (!panel) return;
+    e.preventDefault();
+    const startY = e.clientY;
+    const startH = height;
+    const max = panel.clientHeight - 160;
+    let next = startH;
+    const move = (ev: PointerEvent) => {
+      next = Math.max(44, Math.min(max, startH + startY - ev.clientY));
+      setHeight(next);
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      try {
+        localStorage.setItem(LAYERS_KEY, String(Math.round(next)));
+      } catch {
+        // storage unavailable
+      }
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+  return (
+    <div className="layers-dock" ref={ref} style={{ height }}>
+      <div className="dock-divider" role="separator" aria-orientation="horizontal" aria-label="Resize layers" title="Drag to resize" onPointerDown={onDown} onDoubleClick={() => setHeight(height > 60 ? 44 : 180)}>
+        <span />
+      </div>
+      <LayersPanel docked />
+    </div>
   );
 }
 
@@ -139,28 +412,18 @@ const fmt = (v: number) => String(Math.round(v * 100) / 100);
 
 // ---- element ---------------------------------------------------------------------------------
 
-/** Small tab row inside a panel. */
-export function SubTabs<T extends string>({ items, value, onChange }: { items: { id: T; label: string }[]; value: T; onChange: (v: T) => void }) {
-  return (
-    <div className="subtabs" role="tablist">
-      {items.map((x) => (
-        <button key={x.id} role="tab" aria-selected={value === x.id} className={value === x.id ? 'on' : ''} onClick={() => onChange(x.id)}>{x.label}</button>
-      ))}
-    </div>
-  );
-}
-
-function ElementPanel({ sub, setSub }: { sub: Sub; setSub: (s: Sub) => void }) {
+/** The selected item's controls. Photos and text show one binder tab at a time; shapes and calendars fit on one sheet. */
+function ElementPanel({ photoTab = 'photo', textTab = 'text' }: { photoTab?: Exclude<PhotoTab, 'colour'>; textTab?: 'text' | 'effects' | 'position' }) {
   const doc = useEditor((s) => s.doc)!;
   const sel = useEditor((s) => s.selection)!;
   const el = useEditor(selectedElement)!;
   const assets = useEditor((s) => s.assetMap);
   const cropId = useEditor((s) => s.cropElementId);
   const poster = doc.settings.product === 'poster';
+  const levelling = useEditor((s) => s.levelling);
   const { run, select, setCrop, setSwapSource } = useEditor.getState();
   const upd = (label: string, patch: Partial<ImageElement> | Partial<TextElement>) => run(label, (d) => updateElement(d, sel.spreadId, el.id, patch));
-  /** Hand edits to a text box's typography make it custom (it stops following its style). */
-  const custom = (label: string, patch: Partial<TextElement>) => upd(label, { ...patch, styleLinked: false });
+  const showPosition = el.type === 'image' ? photoTab === 'position' : el.type === 'text' ? textTab === 'position' : true;
 
   return (
     <div className="stack">
@@ -179,34 +442,25 @@ function ElementPanel({ sub, setSub }: { sub: Sub; setSub: (s: Sub) => void }) {
         </div>
       </div>
 
-      {el.type === 'image' && (
-        <SubTabs
-          items={[{ id: 'photo', label: 'Photo' }, ...(el.assetId ? [{ id: 'adjust' as const, label: 'Adjust' }] : []), { id: 'cutout', label: 'Cut-out' }, { id: 'position', label: 'Position' }]}
-          value={!el.assetId && sub.image === 'adjust' ? 'photo' : sub.image} onChange={(v) => setSub({ ...sub, image: v })}
-        />
-      )}
-      {el.type === 'text' && <SubTabs items={[{ id: 'text', label: 'Text' }, { id: 'effects', label: 'Effects' }, { id: 'position', label: 'Position' }]} value={sub.text} onChange={(v) => setSub({ ...sub, text: v })} />}
-      {el.type === 'shape' && <SubTabs items={[{ id: 'shape', label: el.outline ? 'Map' : 'Shape' }, { id: 'position', label: 'Position' }]} value={sub.shape} onChange={(v) => setSub({ ...sub, shape: v })} />}
-      {el.type === 'calendar' && <SubTabs items={[{ id: 'calendar', label: 'Calendar' }, { id: 'position', label: 'Position' }]} value={sub.calendar} onChange={(v) => setSub({ ...sub, calendar: v })} />}
-
-      {el.type === 'image' && sub.image === 'adjust' && el.assetId && assets.get(el.assetId) && (
-        <PhotoAdjustControls el={el} spreadId={sel.spreadId} analysis={assets.get(el.assetId)!.analysis} />
-      )}
-      {el.type === 'image' && sub.image === 'cutout' && (
+      {el.type === 'image' && photoTab === 'cutout' && (
         <>
-          <PhotoShapeControls el={el} spreadId={sel.spreadId} />
-          <div className="section-title">Border</div>
-          <div className="field-row">
-            <NumField label="Border" value={el.borderMm} min={0} max={20} suffix="mm" onCommit={(v) => upd('Border', { borderMm: v })} />
-            <label className="field">
-              <span>Colour</span>
-              <ColorInput value={el.borderColor} label="Border colour" apply={(d, c) => updateElement(d, sel.spreadId, el.id, { borderColor: c })} />
-            </label>
+          <div className="section-title">Cut by hand</div>
+          <div className="btn-grid">
+            {(['keep', 'erase', 'circle'] as const).map((mode) => (
+              <button key={mode} className="btn btn-small" disabled={!el.assetId || el.locked} onClick={() => useEditor.getState().setCanvasTool({ kind: 'cut', surfaceId: sel.spreadId, elementId: el.id, mode })}
+                title={{ keep: 'Draw around the part to keep — e.g. along a mountain ridge', erase: 'Draw around parts to remove', circle: 'Drag out circles to remove' }[mode]}>
+                <Icon name={mode === 'keep' ? 'crop' : mode === 'erase' ? 'x' : 'shape'} /> {{ keep: 'Keep an outline', erase: 'Erase', circle: 'Circle eraser' }[mode]}
+              </button>
+            ))}
+            {el.mask?.kind === 'cut' && <button className="btn btn-small" onClick={() => upd('Undo cut-out', { mask: undefined } as Partial<ImageElement>)}>Clear cut</button>}
           </div>
-          {el.mask && <p className="muted small">Borders don’t apply to cut-out photos.</p>}
+          <p className="muted small">Cut a photo along any line so it overlaps the next one naturally — the cut moves and resizes with the frame.</p>
+          <div className="section-title">Shapes</div>
+          <PhotoShapeControls el={el} spreadId={sel.spreadId} />
         </>
       )}
-      {el.type === 'image' && (sub.image === 'photo' || (sub.image === 'adjust' && !el.assetId)) && (() => {
+      {el.type === 'image' && photoTab === 'effects' && <PhotoEffects photos={[el]} spreadId={sel.spreadId} />}
+      {el.type === 'image' && photoTab === 'photo' && (() => {
         const asset = el.assetId ? assets.get(el.assetId) : undefined;
         const dpi = asset ? Math.round(effectiveDpi(el, asset)) : 0;
         const dpiClass = dpi >= doc.settings.minDpiWarning ? 'ok' : dpi >= doc.settings.minDpiError ? 'warn' : 'error';
@@ -270,7 +524,7 @@ function ElementPanel({ sub, setSub }: { sub: Sub; setSub: (s: Sub) => void }) {
               <button className={`btn btn-small ${cropId === el.id ? 'btn-on' : ''}`} disabled={!asset || el.locked} onClick={() => setCrop(cropId === el.id ? null : el.id)}>
                 <Icon name="crop" /> {cropId === el.id ? 'Done' : 'Adjust crop'}
               </button>
-              <button className="btn btn-small" disabled={!asset || el.locked} onClick={() => upd('Reset crop', { crop: defaultCrop(asset) })}>Reset crop</button>
+              <button className="btn btn-small" disabled={!asset || el.locked} onClick={() => upd('Reset crop', { crop: mirrorCrop(defaultCrop(asset), el), tiltDeg: undefined })}>Reset crop</button>
               <button className="btn btn-small" disabled={!asset || el.locked} onClick={() => asset && run('Fit frame to photo', (d) => fitFrameToPhoto(d, sel.spreadId, el.id, asset))}>
                 <Icon name="fit" /> Frame to photo
               </button>
@@ -281,16 +535,43 @@ function ElementPanel({ sub, setSub }: { sub: Sub; setSub: (s: Sub) => void }) {
                 Empty frame
               </button>
             </div>
-            <OpacitySlider spreadId={sel.spreadId} ids={[el.id]} value={el.opacity ?? 1} />
+            <div className="section-title">Rotate and level</div>
+            <label className="slider">
+              <span>Level</span>
+              <input type="range" min={-MAX_TILT} max={MAX_TILT} step={0.1} value={el.tiltDeg ?? 0} aria-label="Level the photo" disabled={!asset || el.locked} title="Straighten a tilted horizon. Double-click for 0°"
+                onChange={(e) => useEditor.getState().gesture((d) => editPhotos(d, sel.spreadId, [el.id], (x) => tiltImage(x, Number(e.target.value))))}
+                onPointerUp={() => useEditor.getState().endGesture('Level photo')} onKeyUp={() => useEditor.getState().endGesture('Level photo')}
+                onDoubleClick={() => upd('Level photo', { tiltDeg: undefined })} />
+              <output className={el.tiltDeg ? 'set' : ''}>{(el.tiltDeg ?? 0).toFixed(1)}°</output>
+            </label>
+            <div className="btn-grid">
+              <button className={`btn btn-small ${levelling && cropId === el.id ? 'btn-on' : ''}`} disabled={!asset || el.locked} onClick={() => levelPhoto(sel, el)} title="Draw a line along the horizon (or up the side of a building) and the photo turns to match"><Icon name="horizon" /> Draw the horizon</button>
+              <button className="btn btn-small" disabled={!asset || el.locked || !el.tiltDeg} onClick={() => upd('Level photo', { tiltDeg: undefined })}><Icon name="undo" /> Back to 0°</button>
+              <button className="btn btn-small" disabled={!asset || el.locked} onClick={() => turnPhoto(sel, -1)} title="Turn the photo a quarter left, inside its frame"><Icon name="rotate-left" /> Turn left</button>
+              <button className="btn btn-small" disabled={!asset || el.locked} onClick={() => turnPhoto(sel, 1)} title="Turn the photo a quarter right, inside its frame"><Icon name="rotate" /> Turn right</button>
+              <button className={`btn btn-small ${el.flipX ? 'btn-on' : ''}`} aria-pressed={!!el.flipX} disabled={!asset || el.locked} onClick={() => flip(sel, 'x')} title="Mirror the photo left to right"><Icon name="flip-h" /> Mirror</button>
+              <button className={`btn btn-small ${el.flipY ? 'btn-on' : ''}`} aria-pressed={!!el.flipY} disabled={!asset || el.locked} onClick={() => flip(sel, 'y')} title="Flip the photo top to bottom"><Icon name="flip-v" /> Upside down</button>
+            </div>
+            <p className="muted small">These turn the photo inside its frame. To tilt the frame itself, drag just outside one of its corners.</p>
+            <div className="section-title">Fill</div>
+            <div className="btn-grid">
+              <button className="btn btn-small" disabled={el.locked} onClick={() => snapToFit(sel, el)} title="Snap the photo to the area it’s closest to filling"><Icon name="magnet" /> Snap to fit</button>
+              {fillAreas(doc, findSurface(doc, sel.spreadId)?.index ?? 0).map((a) => (
+                <button key={a.id} className="btn btn-small" disabled={el.locked} onClick={() => fillTo(sel, a.id, a.label)}>{a.label}</button>
+              ))}
+            </div>
+            <div className="section-title">Use it elsewhere</div>
+            <SaveEdited el={el} disabled={!asset || asset.missing} />
+            {(photoEdited(el) || el.mask) && <button className="link small" disabled={el.locked} title="Undoes its colour, flips, turns, levelling, cut-out, soft edges and shadow; the frame stays where it is" onClick={() => run('Back to the original photo', (d) => editPhotos(d, sel.spreadId, [el.id], (x) => ({ ...plainPhoto(x), mask: undefined })))}>Back to the original photo</button>}
           </>
         );
       })()}
 
-      {el.type === 'text' && sub.text !== 'position' && <TextControls el={el} spreadId={sel.spreadId} part={sub.text} />}
-      {el.type === 'shape' && sub.shape === 'shape' && <ShapeControls el={el} spreadId={sel.spreadId} />}
-      {el.type === 'calendar' && sub.calendar === 'calendar' && <CalendarControls el={el} spreadId={sel.spreadId} />}
+      {el.type === 'text' && textTab !== 'position' && <TextControls el={el} spreadId={sel.spreadId} part={textTab} />}
+      {el.type === 'shape' && <ShapeControls el={el} spreadId={sel.spreadId} />}
+      {el.type === 'calendar' && <CalendarControls el={el} spreadId={sel.spreadId} />}
 
-      {isPositionTab(el.type, sub) && (
+      {showPosition && (
         <>
       <div className="section-title">Align to page</div>
       <AlignTools spreadId={sel.spreadId} ids={[el.id]} />
@@ -304,13 +585,13 @@ function ElementPanel({ sub, setSub }: { sub: Sub; setSub: (s: Sub) => void }) {
         <NumField label="W" value={el.widthMm} min={2} suffix="mm" apply={(d, v) => updateElement(d, sel.spreadId, el.id, { widthMm: v })} undoLabel="Resize" />
         <NumField label="H" value={el.heightMm} min={2} suffix="mm" apply={(d, v) => updateElement(d, sel.spreadId, el.id, { heightMm: v })} undoLabel="Resize" />
       </div>
+      <RotationField spreadId={sel.spreadId} el={el} />
       <div className="field-row">
-        <NumField label="Rotate" value={el.rotationDeg} step={1} min={-180} max={180} suffix="°" apply={(d, v) => updateElement(d, sel.spreadId, el.id, { rotationDeg: v })} undoLabel="Rotate" />
         <div className="field">
           <span>Arrange</span>
           <div className="row">
-            <button className="icon-btn" title="Bring to front" onClick={() => run('Bring to front', (d) => reorderElement(d, sel.spreadId, el.id, 'front'))}>↑</button>
-            <button className="icon-btn" title="Send to back" onClick={() => run('Send to back', (d) => reorderElement(d, sel.spreadId, el.id, 'back'))}>↓</button>
+            <button className="icon-btn" title="Bring to front" onClick={() => run('Bring to front', (d) => reorderElement(d, sel.spreadId, el.id, 'front'))}><Icon name="front" /></button>
+            <button className="icon-btn" title="Send to back" onClick={() => run('Send to back', (d) => reorderElement(d, sel.spreadId, el.id, 'back'))}><Icon name="down" /></button>
           </div>
         </div>
       </div>
@@ -321,7 +602,55 @@ function ElementPanel({ sub, setSub }: { sub: Sub; setSub: (s: Sub) => void }) {
   );
 }
 
-const isPositionTab = (type: keyof Sub, sub: Sub) => sub[type] === 'position';
+/** Effects for several photos at once. */
+function SelectedPhotosEffects() {
+  const doc = useEditor((s) => s.doc)!;
+  const sel = useEditor((s) => s.selection)!;
+  const multi = useEditor((s) => s.multi);
+  const photos = (findSurface(doc, sel.spreadId)?.surface.elements ?? []).filter((e): e is ImageElement => e.type === 'image' && multi.includes(e.id));
+  return photos.length ? <PhotoEffects photos={photos} spreadId={sel.spreadId} /> : null;
+}
+
+/** Save the photo as it looks here (cropped, cut out, flipped, coloured), for any project. */
+function SaveEdited({ el, disabled }: { el: ImageElement; disabled: boolean }) {
+  const [busy, setBusy] = useState(false);
+  if (!supports.savedEdits) return <p className="muted small">Saving a photo as it looks on the page needs the desktop app.</p>;
+  return (
+    <>
+      <div className="btn-grid">
+        <button className="btn btn-small" disabled={disabled || busy} onClick={async () => {
+          setBusy(true);
+          await useEditor.getState().saveEdited(el);
+          setBusy(false);
+        }}>
+          <Icon name="save" /> {busy ? 'Saving…' : 'Save edited photo'}
+        </button>
+      </div>
+      <p className="muted small">Keeps the photo with this crop, level, cut-out, flip, colour and soft edges as a new photo, under Saved edits in every project’s library.</p>
+    </>
+  );
+}
+
+/** Rotation: a dial-like slider, quarter turns, straighten, and the exact angle. */
+function RotationField({ spreadId, el }: { spreadId: string; el: { id: string; rotationDeg: number; locked: boolean } }) {
+  const { run, gesture, endGesture } = useEditor.getState();
+  const norm = (deg: number) => ((((deg % 360) + 540) % 360) - 180);
+  const turn = (by: number) => run(by ? 'Rotate' : 'Straighten', (d) => updateElement(d, spreadId, el.id, { rotationDeg: by ? norm(el.rotationDeg + by) : 0 }));
+  return (
+    <div className="field rotation-field">
+      <span>Rotation — {Math.round(el.rotationDeg * 10) / 10}°</span>
+      <div className="row">
+        <input type="range" min={-180} max={180} step={1} value={el.rotationDeg} aria-label="Rotation" disabled={el.locked}
+          onChange={(e) => gesture((d) => updateElement(d, spreadId, el.id, { rotationDeg: Number(e.target.value) }))}
+          onPointerUp={() => endGesture('Rotate')} onKeyUp={() => endGesture('Rotate')} onDoubleClick={() => turn(0)} />
+        <button className="icon-btn" title="Turn left 90°" disabled={el.locked} onClick={() => turn(-90)}><Icon name="rotate-left" /></button>
+        <button className="icon-btn" title="Turn right 90°" disabled={el.locked} onClick={() => turn(90)}><Icon name="rotate" /></button>
+        <button className="icon-btn" title="Straighten" disabled={el.locked || !el.rotationDeg} onClick={() => turn(0)}>0°</button>
+      </div>
+      <p className="muted small">Or drag just outside any corner of the selection.</p>
+    </div>
+  );
+}
 
 // ---- text ------------------------------------------------------------------------------------
 
@@ -346,11 +675,16 @@ function TextControls({ el, spreadId, part }: { el: TextElement; spreadId: strin
   };
   const def = fontFamily(el.fontFamily);
   const bold = isBold(el.fontWeight);
-  const hasBg = !!el.backgroundColor;
 
   if (part === 'effects') return <TextEffectsPart el={el} spreadId={spreadId} />;
   return (
     <>
+      {el.placeholder && (
+        <div className="placeholder-note">
+          <span>Suggested words. They don’t print until you change them.</span>
+          <button className="link small" onClick={() => upd('Keep these words', { text: el.text })}>Keep these</button>
+        </div>
+      )}
       <textarea
         className="text-input" value={el.text} rows={3}
         onChange={(e) => useEditor.getState().gesture((d) => updateElement(d, spreadId, el.id, { text: e.target.value }))}
@@ -385,7 +719,7 @@ function TextControls({ el, spreadId, part }: { el: TextElement; spreadId: strin
         </select>
       </div>
       {el.styleLinked !== false ? (
-        <p className="muted small style-status">Follows the {roleLabel(el.role)} style — change it everywhere in the {doc.settings.product === 'poster' ? 'Print' : 'Book'} tab.</p>
+        <p className="muted small style-status">Follows the {roleLabel(el.role)} style — change it everywhere in Text › Type.</p>
       ) : (
         <div className="style-status custom">
           <span className="small">Custom look</span>
@@ -423,26 +757,54 @@ function TextControls({ el, spreadId, part }: { el: TextElement; spreadId: strin
         <NumField label="Letter spacing" value={Math.round((el.letterSpacingEm ?? 0) * 100)} min={-10} max={60} step={1} suffix="%" apply={live((v) => ({ letterSpacingEm: v / 100 }))} undoLabel="Letter spacing" />
         <NumField label="Line height" value={el.lineHeight} step={0.05} min={0.8} max={3} apply={live((v) => ({ lineHeight: v }))} undoLabel="Line height" />
       </div>
-      <div className="field-row">
-        <label className="field">
-          <span>Colour</span>
-          <ColorInput value={el.color} label="Text colour" apply={(d, c) => updateElement(d, spreadId, el.id, { color: c, styleLinked: false })} />
-        </label>
-        <div className="field">
-          <span>Align</span>
-          <div className="seg">
-            {(['left', 'center', 'right'] as const).map((a) => (
-              <button key={a} className={el.align === a ? 'on' : ''} title={a} onClick={() => upd('Align text', { align: a })}>{{ left: '⇤', center: '↔', right: '⇥' }[a]}</button>
-            ))}
-          </div>
+      <TextFill el={el} spreadId={spreadId} />
+      <div className="field">
+        <span>Align</span>
+        <div className="seg">
+          {(['left', 'center', 'right'] as const).map((a) => (
+            <button key={a} className={el.align === a ? 'on' : ''} aria-pressed={el.align === a} title={{ left: 'Left', center: 'Centre', right: 'Right' }[a]} aria-label={{ left: 'Left', center: 'Centre', right: 'Right' }[a]} onClick={() => upd('Align text', { align: a })}><Icon name={`align-${a}`} size={15} /></button>
+          ))}
         </div>
       </div>
+      <TextDirection el={el} spreadId={spreadId} />
 
     </>
   );
 }
 
-/** Text panel → Effects: background fill, gradient letters, curve, outline, shadow. */
+/**
+ * Which way the text runs: across, letters stacked down the page, or turned sideways (reading up or
+ * down). Stacking resizes the box around its centre to fit a column of letters.
+ */
+function TextDirection({ el, spreadId }: { el: TextElement; spreadId: string }) {
+  const { run } = useEditor.getState();
+  const rot = Math.round(el.rotationDeg);
+  const current = el.vertical ? 'stacked' : rot === -90 ? 'up' : rot === 90 ? 'down' : rot === 0 ? 'across' : null;
+  const set = (dir: 'across' | 'stacked' | 'up' | 'down') => run(`Text: ${dir}`, (d) => {
+    const vertical = dir === 'stacked';
+    const size = vertical !== !!el.vertical ? textBoxForDirection(el, vertical) : { widthMm: el.widthMm, heightMm: el.heightMm };
+    const cx = el.xMm + el.widthMm / 2;
+    const cy = el.yMm + el.heightMm / 2;
+    return updateElement(d, spreadId, el.id, {
+      vertical: vertical || undefined, arch: vertical ? undefined : el.arch,
+      rotationDeg: dir === 'up' ? -90 : dir === 'down' ? 90 : 0,
+      ...size, xMm: cx - size.widthMm / 2, yMm: cy - size.heightMm / 2,
+    });
+  });
+  return (
+    <div className="field">
+      <span>Direction</span>
+      <div className="seg seg-wide text-direction">
+        <button className={current === 'across' ? 'on' : ''} onClick={() => set('across')} title="Left to right">Across</button>
+        <button className={current === 'stacked' ? 'on' : ''} onClick={() => set('stacked')} title="Letters stacked top to bottom">Stacked</button>
+        <button className={current === 'up' ? 'on' : ''} onClick={() => set('up')} title="Turned sideways, reading upwards">Up ↑</button>
+        <button className={current === 'down' ? 'on' : ''} onClick={() => set('down')} title="Turned sideways, reading downwards">Down ↓</button>
+      </div>
+    </div>
+  );
+}
+
+/** Text panel → Effects: background fill, curve, outline, shadow. */
 function TextEffectsPart({ el, spreadId }: { el: TextElement; spreadId: string }) {
   const doc = useEditor((s) => s.doc)!;
   const { run } = useEditor.getState();
@@ -497,13 +859,11 @@ function SpreadPanel() {
   const doc = useEditor((s) => s.doc)!;
   const i = useEditor((s) => s.currentSpread);
   const assets = useEditor((s) => s.assetMap);
-  const { run, goToSpread, select } = useEditor.getState();
+  const { run, goToSpread } = useEditor.getState();
   const spread = doc.spreads[i];
   const n = doc.spreads.length;
   const inner = i > 0 && i < n - 1;
   const [seed, setSeed] = useState(1);
-  const imagesOn = (side: 'left' | 'right') =>
-    spread.elements.filter((e) => e.type === 'image' && (side === 'left' ? e.xMm + e.widthMm / 2 < doc.settings.trimWidthMm : e.xMm + e.widthMm / 2 >= doc.settings.trimWidthMm)).length;
 
   return (
     <div className="stack">
@@ -514,6 +874,7 @@ function SpreadPanel() {
         </button>
       </div>
       {spread.locked && <p className="muted small">This spread is locked. Regenerating the book keeps it exactly as it is.</p>}
+      <TextPageNotice spreadId={spread.id} />
 
       <div className="btn-grid">
         <button className="btn btn-small" disabled={spread.locked} onClick={() => {
@@ -536,7 +897,7 @@ function SpreadPanel() {
         </button>
       </div>
 
-      <p className="muted small">Text, shapes, calendars, maps and ready-made pages (contents, quotes…) are in the <strong>Add</strong> tab.</p>
+      <p className="muted small">Add words in the <strong>Text</strong> section; shapes, calendars, maps and ready-made pages (contents, quotes…) are in <strong>Elements</strong>.</p>
 
       <label className="field">
         <span>Chapter</span>
@@ -566,26 +927,14 @@ function SpreadPanel() {
           {spread.background && <button className="link" onClick={() => run('Reset background', (d) => setSurfaceBackground(d, spread.id, undefined))}>Use book colour</button>}
         </div>
       </label>
+      <div className="field">
+        <span>Pattern</span>
+        <PatternField surfaceId={spread.id} />
+      </div>
 
       {!spread.locked && (
         <>
-          {n > 2 && inner && (
-            <>
-              <div className="section-title">Whole spread</div>
-              <TemplatePicker scope="spread" current={spread.layout?.spread} onPick={(id) => run(`Layout: ${templateName(id)}`, (d) => applyTemplate(d, i, 'spread', id, assets))} />
-            </>
-          )}
-          {(['left', 'right'] as const).filter((side) => isPrintable(i, side, n)).map((side) => (
-            <div key={side}>
-              <div className="section-title">{side === 'left' ? 'Left' : 'Right'} page layout · <span className="muted">{templateName(spread.layout?.[side])}</span></div>
-              <TemplatePicker
-                scope="page" imageCount={imagesOn(side)} current={spread.layout?.[side]}
-                onPick={(id) => run(`Layout: ${templateName(id)}`, (d) => applyTemplate(d, i, side, id, assets))}
-                onMosaic={imagesOn(side) >= 2 ? () => run('Layout: Mosaic', (d) => applyMosaicLayout(d, i, side, assets, Date.now() % 1000)) : undefined}
-              />
-            </div>
-          ))}
-          <p className="muted small">Highlighted layouts fit the number of photos already on the page. Extra photos go back to the library; extra frames start empty.</p>
+          <LayoutChooser key={spread.id} doc={doc} index={i} assets={assets} run={run} />
         </>
       )}
     </div>

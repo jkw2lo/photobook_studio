@@ -1,11 +1,11 @@
 import { current, produce, type Draft } from 'immer';
-import type { BindingId, BookDocument, BookSettings, BookStyle, Element, ImageElement, PhotoAsset, PrinterId, Spread, TextRole } from './model';
+import type { BindingId, BookDocument, BookSettings, BookStyle, ColorGrade, SurfacePattern, Element, ImageElement, PhotoAsset, PrinterId, Spread, TextRole } from './model';
 import { blankSpread, pageContentRect, pageTrimRect, type PageSide } from './book';
 import { aspectOf, dateRangeOf } from './curation';
-import { defaultCrop } from './geometry';
+import { defaultCrop, photoSize } from './geometry';
 import { chooseTemplate, isCutout, keepSubjectOutOfGutter, layoutPage, makeImageElement, makeTextElement, pageOfElement, templateOrThrow } from './layout';
 import { mulberry32, newId } from './random';
-import { stylePreset, styleFromPreset } from './styles';
+import { styleFromPreset } from './styles';
 import { template as findTemplate } from './templates';
 import { chooseCoverPhotos, coverPhotos, makeCover, reconcileCover } from './cover';
 import { pageCountOf, presetSettings } from './printers';
@@ -13,7 +13,11 @@ import { findSurface } from './surface';
 import { pageScale, recolorLinkedText, restyleText, roleSizePt, roleStyle, setRoleStyle, styleFields } from './typography';
 import { MM_PER_PT } from './units';
 import { layoutCollage } from './collage';
-import { MOSAIC_LAYOUT } from './generator';
+import { MOSAIC_LAYOUT, STORY_PLACEHOLDER, writtenWords } from './generator';
+import { arrangedPreset, arrangementFor, type SpreadDesign } from './arrangements';
+import { STORY_TEMPLATES, bookPreset } from './mix';
+import { redecorateSpread } from './decor';
+import { keepPhotoEdits, mirrorCrop } from './photoEdits';
 
 // Every edit is a pure function BookDocument → BookDocument. The UI's undo history stores the
 // resulting documents (structural sharing keeps that cheap), so undo restores state exactly.
@@ -39,6 +43,7 @@ export function updateElement(doc: BookDocument, spreadId: string, elementId: st
   return produce(doc, (d) => {
     const el = findElement(findSpread(d, spreadId), elementId);
     Object.assign(el, patch);
+    if (el.type === 'text' && 'text' in patch) delete el.placeholder;
   });
 }
 
@@ -88,7 +93,12 @@ export function setFramePhoto(doc: BookDocument, spreadId: string, elementId: st
     if (el.locked) throw new CommandError('Frame is locked');
     el.assetId = asset?.id ?? null;
     el.crop = defaultCrop(asset);
-    delete el.adjust; // adjustments were for the previous photo
+    // Adjustments, mirroring and turning were for the previous photo.
+    delete el.adjust;
+    delete el.flipX;
+    delete el.flipY;
+    delete el.turn;
+    delete el.tiltDeg;
     cutoutLook(el, asset);
   });
 }
@@ -123,6 +133,13 @@ export function swapFramePhotos(
     cutoutLook(eb, ida ? assets.get(ida) : null, idb ? assets.get(idb) : null);
     // Colour adjustments belong to the photo: they move with it.
     [ea.adjust, eb.adjust] = [eb.adjust, ea.adjust];
+    // So do mirroring, turning and levelling (with the crop to match).
+    [ea.flipX, eb.flipX] = [eb.flipX, ea.flipX];
+    [ea.flipY, eb.flipY] = [eb.flipY, ea.flipY];
+    [ea.turn, eb.turn] = [eb.turn, ea.turn];
+    [ea.tiltDeg, eb.tiltDeg] = [eb.tiltDeg, ea.tiltDeg];
+    ea.crop = mirrorCrop(ea.crop, ea);
+    eb.crop = mirrorCrop(eb.crop, eb);
   });
 }
 
@@ -184,7 +201,8 @@ export function fitFrameToPhoto(doc: BookDocument, spreadId: string, elementId: 
     const el = findElement(findSpread(d, spreadId), elementId);
     if (el.type !== 'image') return;
     const area = el.widthMm * el.heightMm;
-    const ar = aspectOf(asset);
+    const shown = photoSize(asset, el);
+    const ar = shown.w / shown.h;
     const w = Math.sqrt(area * ar);
     const h = w / ar;
     el.xMm += (el.widthMm - w) / 2;
@@ -327,19 +345,24 @@ export function applyTemplate(
   const textOf = (role: string) => oldText.find((e) => e.type === 'text' && e.role === role);
   const captionText = textOf('caption');
   const text = {
-    caption: captionText?.type === 'text' ? captionText.text : dateRangeOf(photos) || undefined,
+    caption: captionText?.type === 'text' && !captionText.placeholder ? captionText.text : doc.templateOptions?.headlines && doc.templateOptions.captions === 'none' ? undefined : dateRangeOf(photos) || undefined,
     title: doc.title,
     subtitle: doc.subtitle,
     heading: (textOf('heading') as { text?: string } | undefined)?.text,
+    body: (textOf('body') as { text?: string } | undefined)?.text ?? STORY_PLACEHOLDER,
+    label: dateRangeOf(photos) || undefined,
+    slots: Object.fromEntries(oldText.flatMap((e) => (e.type === 'text' && e.slot && e.slot !== 'caption' && !e.placeholder ? [[e.slot, e.text]] : []))),
+    placeholders: doc.templateOptions?.headlines,
+    nth: spreadIndex * 2 + (side === 'right' ? 1 : 0),
   };
   let fresh = layoutPage(doc, t, target, photos, text);
   fresh = fresh.map((el) => (el.type === 'image' && el.assetId ? keepSubjectOutOfGutter(el, assets.get(el.assetId)!, doc) : el));
-  return produce(doc, (d) => {
+  return redecorateSpread(produce(doc, (d) => {
     const s = d.spreads[spreadIndex];
     const affectedIds = new Set(affected.map((e) => e.id));
-    s.elements = [...s.elements.filter((e) => !affectedIds.has(e.id)), ...(fresh as Draft<Element>[]), ...(keep as Draft<Element>[])];
+    s.elements = [...s.elements.filter((e) => !affectedIds.has(e.id)), ...(keepPhotoEdits(affected, fresh) as Draft<Element>[]), ...(keep as Draft<Element>[])];
     s.layout = target === 'spread' ? { spread: t.id } : { ...(s.layout?.spread ? {} : s.layout), [target]: t.id };
-  });
+  }), spreadIndex);
 }
 
 /**
@@ -350,7 +373,11 @@ export function shuffleSpreadLayout(doc: BookDocument, spreadIndex: number, asse
   const spread = doc.spreads[spreadIndex];
   if (!spread) throw new CommandError('Spread not found');
   if (spread.locked) throw new CommandError('Spread is locked — unlock it to change its layout');
-  const preset = stylePreset(doc.style.presetId);
+  const g = doc.generation?.settings;
+  const long = !!g?.includeCaptions && g.captionText === 'long';
+  const arrangement = doc.style.mix || long ? undefined : arrangementFor(doc.template, doc.style.presetId);
+  const preset = arrangement ? arrangedPreset(bookPreset(doc.style), arrangement) : bookPreset(doc.style, g?.includeCaptions ? g.captionText ?? 'date' : 'none');
+  const words = writtenWords(doc, [...assets.values()]);
   const rng = mulberry32(seed);
   const n = doc.spreads.length;
   const sides: PageSide[] = spreadIndex === 0 ? ['right'] : spreadIndex === n - 1 ? ['left'] : ['left', 'right'];
@@ -372,7 +399,20 @@ export function shuffleSpreadLayout(doc: BookDocument, spreadIndex: number, asse
       if (l <= preset.maxPerPage && r <= preset.maxPerPage && (photos.length < 2 || (l > 0 && r > 0))) options.push({ left: l, right: r });
     }
   }
-  const pick = options.length ? options[Math.floor(rng() * options.length)] : { left: sides[0] === 'left' ? photos.length : 0, right: sides[0] === 'right' ? photos.length : 0 };
+  // Half the time, one of the book's own spreads (either way round), if any holds this many photos.
+  const designed = sides.length === 2 && arrangement ? arrangement.spreads.flatMap(([l, r]): SpreadDesign[] => (r ? [[l, r], [r, l]] : findTemplate(`${l}-turned`) ? [[l], [`${l}-turned`]] : [[l]]))
+    .filter((ids) => ids.reduce((n, id) => n + templateOrThrow(id).imageCount, 0) === photos.length && (ids.length > 1 ? ids[0] !== current.left || ids[1] !== current.right : ids[0] !== current.spread)) : [];
+  const design = designed.length && rng() < 0.5 ? designed[Math.floor(rng() * designed.length)] : undefined;
+  const pageText = (own: PhotoAsset[], nth: number) => ({
+    caption: own.map((p) => words.get(p.id)?.caption).find(Boolean) ?? (captions ? dateRangeOf(own) || undefined : undefined),
+    slots: Object.assign({}, ...own.map((p) => words.get(p.id)?.slots)) as Record<string, string>, placeholders: doc.templateOptions?.headlines, nth,
+  });
+  if (design?.length === 1) {
+    const made = layoutPage(doc, templateOrThrow(design[0]), 'spread', photos, pageText(photos, spreadIndex * 2));
+    elements.push(...made.map((el) => (el.type === 'image' && el.assetId ? keepSubjectOutOfGutter(el, assets.get(el.assetId)!, doc) : el)));
+    layout.spread = design[0];
+  }
+  const pick = design?.length === 1 ? { left: 0, right: 0, panorama: false } : design ? { left: templateOrThrow(design[0]).imageCount, right: templateOrThrow(design[1]!).imageCount, panorama: false } : options.length ? options[Math.floor(rng() * options.length)] : { left: sides[0] === 'left' ? photos.length : 0, right: sides[0] === 'right' ? photos.length : 0 };
   if (pick.panorama && current.spread !== 'panorama') {
     const t = templateOrThrow('panorama');
     elements.push(...layoutPage(doc, t, 'spread', photos, {}).map((el) => (el.type === 'image' ? keepSubjectOutOfGutter(el, photos[0], doc) : el)));
@@ -381,29 +421,47 @@ export function shuffleSpreadLayout(doc: BookDocument, spreadIndex: number, asse
     let cursor = 0;
     for (const side of sides) {
       const count = side === 'left' ? pick.left : pick.right;
-      const pagePhotos = photos.slice(cursor, cursor + Math.min(count, 6));
+      const pagePhotos = photos.slice(cursor, cursor + Math.min(count, 9));
       cursor += count;
       if (!pagePhotos.length) continue;
       const avoid = [current[side] ?? '', layout.left ?? ''];
-      if (preset.layoutMode === 'mosaic' && pagePhotos.length >= 2) {
+      const body = pagePhotos.map((p) => words.get(p.id)?.body).find(Boolean);
+      const story = !!body && pagePhotos.length <= 2;
+      const mosaicKind = preset.kinds?.some((k) => k.mosaic) && pagePhotos.length >= 4 && rng() < 0.6;
+      if (!story && (preset.layoutMode === 'mosaic' || mosaicKind || pagePhotos.length > 6) && pagePhotos.length >= 2) {
         const shuffled = pagePhotos.map((p) => ({ p, k: rng() })).sort((a, b) => a.k - b.k).map((x) => x.p);
         elements.push(...layoutCollage(doc, pageContentRect(side, doc.settings, doc.style), shuffled, { style: 'mosaic', gapMm: doc.style.gapMm, seed }).elements);
         layout[side] = MOSAIC_LAYOUT;
         continue;
       }
+      if (design) {
+        const t = templateOrThrow(design[side === 'left' ? 0 : 1]!);
+        elements.push(...layoutPage(doc, t, side, pagePhotos, pageText(pagePhotos, spreadIndex * 2 + (side === 'right' ? 1 : 0))));
+        layout[side] = t.id;
+        continue;
+      }
       const special = spreadIndex === 0 && side === 'right' && pagePhotos.length === 1;
-      const t = special ? templateOrThrow('title-photo') : chooseTemplate(preset, pagePhotos, avoid, rng, doc, side);
-      const text = special ? { title: doc.title, subtitle: doc.subtitle } : { caption: captions ? dateRangeOf(pagePhotos) || undefined : undefined };
+      const t = special ? templateOrThrow(arrangement?.title ?? 'title-photo') : chooseTemplate(story ? { ...preset, templateWeights: STORY_TEMPLATES } : preset, pagePhotos, avoid, rng, doc, side);
+      const text = special ? { title: doc.title, subtitle: doc.subtitle } : { ...pageText(pagePhotos, spreadIndex * 2 + (side === 'right' ? 1 : 0)), body: body ?? (long ? STORY_PLACEHOLDER : undefined), label: dateRangeOf(pagePhotos) || undefined };
       elements.push(...layoutPage(doc, t, side, pagePhotos, text));
       layout[side] = t.id;
     }
   }
-  return produce(doc, (d) => {
+  return redecorateSpread(produce(doc, (d) => {
     const s = d.spreads[spreadIndex];
-    s.elements = [...(elements as Draft<Element>[]), ...(lockedEls as Draft<Element>[])];
+    s.elements = [...(keepPhotoEdits(spread.elements, elements) as Draft<Element>[]), ...(lockedEls as Draft<Element>[])];
     s.layout = layout;
-  });
+  }), spreadIndex);
 }
+
+/** Take out the words layouts suggested that were never typed over. */
+export function clearPlaceholders(doc: BookDocument): BookDocument {
+  const keep = (e: Element) => !(e.type === 'text' && e.placeholder && !e.locked);
+  return { ...doc, spreads: doc.spreads.map((s) => (s.locked || s.elements.every(keep) ? s : { ...s, elements: s.elements.filter(keep) })) };
+}
+
+/** How many suggested words are still waiting to be typed over. */
+export const placeholderCount = (doc: BookDocument) => doc.spreads.reduce((n, s) => n + s.elements.filter((e) => e.type === 'text' && e.placeholder).length, 0);
 
 export function templateName(id: string | undefined): string {
   if (id === MOSAIC_LAYOUT) return 'Mosaic';
@@ -424,11 +482,11 @@ export function applyMosaicLayout(doc: BookDocument, spreadIndex: number, side: 
     ? { x: doc.style.marginOuterMm, y: doc.style.marginTopMm, w: doc.settings.trimWidthMm * 2 - 2 * doc.style.marginOuterMm, h: doc.settings.trimHeightMm - doc.style.marginTopMm - doc.style.marginBottomMm }
     : pageContentRect(side, doc.settings, doc.style);
   const { elements } = layoutCollage(doc, box, photos, { style: 'mosaic', gapMm: doc.style.gapMm, seed });
-  const keepIds = new Set(affected.filter((e) => e.type !== 'image' || e.locked).map((e) => e.id));
+  const keepIds = new Set(affected.filter((e) => (e.type !== 'image' && !e.decor && !e.layoutPart) || e.locked).map((e) => e.id));
   const affectedIds = new Set(affected.map((e) => e.id));
   return produce(doc, (d) => {
     const s = d.spreads[spreadIndex];
-    s.elements = [...s.elements.filter((e) => !affectedIds.has(e.id) || keepIds.has(e.id)), ...(elements as Draft<Element>[])];
+    s.elements = [...s.elements.filter((e) => !affectedIds.has(e.id) || keepIds.has(e.id)), ...(keepPhotoEdits(affected, elements) as Draft<Element>[])];
     s.layout = side === 'spread' ? { spread: MOSAIC_LAYOUT } : { ...(s.layout?.spread ? {} : s.layout), [side]: MOSAIC_LAYOUT };
   });
 }
@@ -447,8 +505,14 @@ export function applyCoverTemplate(doc: BookDocument, templateId: string, assets
     // Use the title photo if there is one, else the first photos in the book.
     const used = doc.spreads.flatMap((s) => s.elements).filter((e): e is ImageElement => e.type === 'image' && !!e.assetId).map((e) => assets.get(e.assetId!)).filter((a): a is PhotoAsset => !!a);
     photos = chooseCoverPhotos(used.length ? used : fallback, () => 0, used[0]);
+  } else {
+    // Covers with several photos take more from the book.
+    const used = doc.spreads.flatMap((s) => s.elements).flatMap((e) => (e.type === 'image' && e.assetId && assets.has(e.assetId) ? [assets.get(e.assetId)!] : []));
+    const step = Math.max(1, Math.floor(used.length / 6));
+    photos = { ...photos, more: [...(photos.more ?? []), ...used.filter((_, i) => i % step === 0), ...used.filter((_, i) => i % step !== 0)] };
   }
-  return { ...doc, cover: makeCover(doc, templateId, photos, doc.cover?.id) };
+  const cover = makeCover(doc, templateId, photos, doc.cover?.id);
+  return { ...doc, cover: { ...cover, elements: keepPhotoEdits(doc.cover?.elements ?? [], cover.elements) } };
 }
 
 export function setCoverLocked(doc: BookDocument, locked: boolean): BookDocument {
@@ -459,6 +523,24 @@ export function setCoverLocked(doc: BookDocument, locked: boolean): BookDocument
 export function setSurfaceBackground(doc: BookDocument, spreadId: string, background: string | undefined): BookDocument {
   return produce(doc, (d) => {
     findSpread(d, spreadId).background = background;
+  });
+}
+
+/** A page's (spread's, cover's) background pattern; undefined removes it. */
+export function setSurfacePattern(doc: BookDocument, spreadId: string, pattern: SurfacePattern | undefined): BookDocument {
+  return produce(doc, (d) => {
+    const sp = findSpread(d, spreadId);
+    if (pattern) sp.pattern = pattern;
+    else delete sp.pattern;
+  });
+}
+
+/** A page's (spread's, cover's) own colour grade; undefined removes it. */
+export function setSurfaceGrade(doc: BookDocument, spreadId: string, grade: ColorGrade | undefined): BookDocument {
+  return produce(doc, (d) => {
+    const sp = findSpread(d, spreadId);
+    if (grade) sp.grade = grade;
+    else delete sp.grade;
   });
 }
 

@@ -63,6 +63,11 @@ Left out of the web build: the "server is out of date" banner and restart, the `
 browser (replaced by the browser's own folder picker), creating the Shelf folder for you, and the
 Mac launcher.
 
+Desktop tools that need its image server are off here (`backend.supports`): **Turn it into art**
+and **Save edited photo** show a short note instead, and the PDF prints each photo cropped and
+graded but without art, soft edges, tilt or photo shadows. Templates you save are kept in this
+browser's settings.
+
 ## Demo projects
 
 Every visitor has the demo's three projects, alongside their own: *Amalfi Coast* (a book),

@@ -1,8 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
-  GRADE_PRESETS, MM_PER_PT, PHOTO_SHAPES, addCalendarAt, addElement, reorderElements, fitPath, makeShapeElement, type PlaceOutline, autoAdjust, photoDays, SHAPES, SHAPE_CATEGORIES, addShapeAt, fontFamily, gradeColor, gradeFromPreset, isNeutralGrade, nearestWeight, scalePath,
-  updateElement, weightName, NO_GRADE, type BookDocument, type ColorGrade, type Gradient, type ImageElement, type ShapeCategory, type ShapeElement,
-  type TextElement,
+  GRADIENT_PRESETS, MM_PER_PT, PHOTO_SHAPES, SHAPES, SHAPE_CATEGORIES, addCalendarAt, addElement, addShapeAt, fitPath, fontFamily, gradientCss, hexRgb, makeShapeElement, nearestWeight, photoDays, reorderElements, scalePath,
+  updateElement, weightName, type BookDocument, type Gradient, type ImageElement, type PlaceOutline, type ShapeCategory, type ShapeElement, type TextElement,
 } from '../../core';
 import { api } from '../api';
 import { useEditor } from '../store';
@@ -12,8 +11,8 @@ import { Icon } from './Icon';
 import { NumField } from './Inspector';
 import { PlacePicker } from './PlacePicker';
 
-// Design tools: the elements palette (shapes, banners, lines, icons), shape settings, photo
-// cut-outs, text effects and the colour grade.
+// Design tools: the elements palette (shapes, banners, lines, icons), shape settings, gradients,
+// photo cut-outs and text effects. (Colour for photos is in GradePanel.)
 
 /** A library shape drawn small, for pickers. */
 export function ShapeGlyph({ id, d, evenOdd, size = 26, aspect }: { id?: string; d?: string; evenOdd?: boolean; size?: number; aspect?: number }) {
@@ -61,7 +60,7 @@ export function OpacitySlider({ spreadId, ids, value, label = 'Opacity' }: { spr
 
 export function ElementsPalette({ surfaceId, at, only }: { surfaceId: string; at: { x: number; y: number }; only?: 'shapes' | 'calendar' | 'map' }) {
   const [picked, setCat] = useState<ShapeCategory | 'calendar' | 'map'>('shape');
-  // Shown as one part of the Add tab: calendars and maps get their own sections there.
+  // Shown as one part of the Elements tab: calendars and maps get their own sections there.
   const cat = only === 'calendar' ? 'calendar' : only === 'map' ? 'map' : only === 'shapes' && (picked === 'calendar' || picked === 'map') ? 'shape' : picked;
   const [mapFill, setMapFill] = useState<'outline' | 'filled'>('outline');
   const [mapPlace, setMapPlace] = useState<'sticker' | 'background'>('sticker');
@@ -168,34 +167,80 @@ export function ElementsPalette({ surfaceId, at, only }: { surfaceId: string; at
 
 // ---- gradient editor (text and shapes) --------------------------------------------------------------
 
-function GradientFields({ value, apply, label }: { value: Gradient; apply: (d: BookDocument, g: Gradient) => BookDocument; label: string }) {
+export function GradientFields({ value, apply, label, single }: { value: Gradient; apply: (d: BookDocument, g: Gradient) => BookDocument; label: string; /** Only its first colour shows (it fades to nothing). */ single?: boolean }) {
   const { gesture, endGesture, run } = useEditor.getState();
+  const colour = (key: 'from' | 'via' | 'to', name: string) => (
+    <label className="field">
+      <span>{name}</span>
+      <ColorInput value={value[key] ?? value.from} label={`${label} gradient`} apply={(d, c) => apply(d, { ...value, [key]: c })} />
+    </label>
+  );
+  const same = (g: Gradient) => g.from === value.from && g.to === value.to && g.via === value.via;
   return (
     <div className="stack tight">
-      <div className="field-row">
-        <label className="field">
-          <span>From</span>
-          <ColorInput value={value.from} label={`${label} gradient`} apply={(d, c) => apply(d, { ...value, from: c })} />
-        </label>
-        <label className="field">
-          <span>To</span>
-          <ColorInput value={value.to} label={`${label} gradient`} apply={(d, c) => apply(d, { ...value, to: c })} />
-        </label>
-        <button className="icon-btn" title="Swap colours" onClick={() => run('Swap gradient colours', (d) => apply(d, { ...value, from: value.to, to: value.from }))}>⇄</button>
+      <div className="gradient-presets">
+        {GRADIENT_PRESETS.map((p) => (
+          <button key={p.id} className={`gradient-preset ${same(p.gradient) ? 'on' : ''}`} title={p.name} aria-label={`${p.name} gradient`} style={{ background: gradientCss({ ...p.gradient, angleDeg: 90 }) }}
+            onClick={() => run(`${label} gradient: ${p.name}`, (d) => apply(d, { ...p.gradient, angleDeg: value.angleDeg, radial: value.radial }))} />
+        ))}
       </div>
-      <label className="field">
-        <span>Direction — {value.angleDeg}°</span>
-        <input
-          type="range" min={0} max={360} step={15} value={value.angleDeg} aria-label="Gradient direction"
-          onChange={(e) => gesture((d) => apply(d, { ...value, angleDeg: Number(e.target.value) }))}
-          onPointerUp={() => endGesture(`${label} gradient direction`)} onKeyUp={() => endGesture(`${label} gradient direction`)}
-        />
-      </label>
+      <div className="field-row gradient-colours">
+        {colour('from', single ? 'Colour' : 'From')}
+        {!single && value.via && colour('via', 'Middle')}
+        {!single && colour('to', 'To')}
+        {!single && (
+          <>
+            <button className="icon-btn" title={value.via ? 'Take out the middle colour' : 'Add a middle colour'} onClick={() => run(value.via ? 'Two-colour gradient' : 'Three-colour gradient', (d) => apply(d, { ...value, via: value.via ? undefined : mixHex(value.from, value.to) }))}><Icon name={value.via ? 'minus' : 'plus'} size={14} /></button>
+            <button className="icon-btn" title="Swap the colours round" onClick={() => run('Swap gradient colours', (d) => apply(d, { ...value, from: value.to, to: value.from }))}><Icon name="swap" size={14} /></button>
+          </>
+        )}
+      </div>
+      <div className="seg seg-wide" role="radiogroup" aria-label="Gradient shape">
+        <button role="radio" aria-checked={!value.radial} className={!value.radial ? 'on' : ''} onClick={() => value.radial && run('Straight gradient', (d) => apply(d, { ...value, radial: undefined }))}>Straight</button>
+        <button role="radio" aria-checked={!!value.radial} className={value.radial ? 'on' : ''} onClick={() => !value.radial && run('Round gradient', (d) => apply(d, { ...value, radial: true }))}>From the middle</button>
+      </div>
+      {!value.radial && (
+        <label className="slider">
+          <span>Direction</span>
+          <input
+            type="range" min={0} max={360} step={15} value={value.angleDeg} aria-label="Gradient direction"
+            onChange={(e) => gesture((d) => apply(d, { ...value, angleDeg: Number(e.target.value) }))}
+            onPointerUp={() => endGesture(`${label} gradient direction`)} onKeyUp={() => endGesture(`${label} gradient direction`)}
+          />
+          <output className="set">{value.angleDeg}°</output>
+        </label>
+      )}
     </div>
   );
 }
 
-const defaultGradient = (doc: BookDocument, base: string): Gradient => ({ from: base, to: base.toLowerCase() === doc.style.textColor.toLowerCase() ? '#d4626e' : doc.style.textColor, angleDeg: 90 });
+/** Half way between two colours. */
+function mixHex(a: string, b: string): string {
+  const [x, y] = [hexRgb(a), hexRgb(b)];
+  return `#${x.map((v, i) => Math.round((v + y[i]) / 2).toString(16).padStart(2, '0')).join('')}`;
+}
+
+export const defaultGradient = (doc: BookDocument, base: string): Gradient => ({ from: base, to: base.toLowerCase() === doc.style.textColor.toLowerCase() ? '#d4626e' : doc.style.textColor, angleDeg: 90 });
+
+/** What fills a text box's letters: a colour, or a gradient. */
+export function TextFill({ el, spreadId }: { el: TextElement; spreadId: string }) {
+  const doc = useEditor((s) => s.doc)!;
+  const { run } = useEditor.getState();
+  const set = (label: string, patch: Partial<TextElement>) => run(label, (d) => updateElement(d, spreadId, el.id, { ...patch, styleLinked: false }));
+  return (
+    <div className="field">
+      <span>Colour</span>
+      <div className="row text-fill">
+        <div className="seg" role="radiogroup" aria-label="Text colour">
+          <button role="radio" aria-checked={!el.gradient} className={!el.gradient ? 'on' : ''} onClick={() => el.gradient && set('Solid text colour', { gradient: undefined })}>Solid</button>
+          <button role="radio" aria-checked={!!el.gradient} className={el.gradient ? 'on' : ''} onClick={() => !el.gradient && set('Gradient text', { gradient: defaultGradient(doc, el.color) })}>Gradient</button>
+        </div>
+        {!el.gradient && <ColorInput value={el.color} label="Text colour" apply={(d, c) => updateElement(d, spreadId, el.id, { color: c, styleLinked: false })} />}
+      </div>
+      {el.gradient && <GradientFields value={el.gradient} label="Text" apply={(d, g) => updateElement(d, spreadId, el.id, { gradient: g, styleLinked: false })} />}
+    </div>
+  );
+}
 
 // ---- shape element ---------------------------------------------------------------------------------
 
@@ -252,6 +297,7 @@ export function ShapeControls({ el, spreadId }: { el: ShapeElement; spreadId: st
         />
         <span>Behind the photos (background layer)</span>
       </label>
+      <ShapeEffects el={el} spreadId={spreadId} />
       <label className="field">
         <span>Opacity — {Math.round(el.opacity * 100)}%</span>
         <input
@@ -260,6 +306,52 @@ export function ShapeControls({ el, spreadId }: { el: ShapeElement; spreadId: st
           onPointerUp={() => endGesture('Opacity')} onKeyUp={() => endGesture('Opacity')}
         />
       </label>
+    </div>
+  );
+}
+
+/** Sticker effects on a shape: hard shadow, neon glow, 3D depth and a die-cut outline. */
+function ShapeEffects({ el, spreadId }: { el: ShapeElement; spreadId: string }) {
+  const { run } = useEditor.getState();
+  const s = Math.min(el.widthMm, el.heightMm);
+  const r = (f: number) => Math.round(f * s * 100) / 100;
+  const upd = (label: string, patch: Partial<ShapeElement>) => run(label, (d) => updateElement(d, spreadId, el.id, patch));
+  const live = (patch: (v: number) => Partial<ShapeElement>) => (d: BookDocument, v: number) => updateElement(d, spreadId, el.id, patch(v));
+  const ink = el.fill === 'none' ? el.strokeColor ?? '#000000' : el.fill;
+  const toggle = (on: boolean, label: string, add: Partial<ShapeElement>, remove: Partial<ShapeElement>) => upd(on ? `No ${label}` : label, on ? remove : add);
+  return (
+    <div className="stack">
+      <div className="section-title">Sticker effects</div>
+      <div className="btn-grid">
+        <button className={`btn btn-small ${el.shadow ? 'btn-on' : ''}`} onClick={() => toggle(!!el.shadow, 'shadow', { shadow: { color: '#111111', dxMm: r(0.06), dyMm: r(0.06), opacity: 1 } }, { shadow: undefined })}>Shadow</button>
+        <button className={`btn btn-small ${el.glow ? 'btn-on' : ''}`} onClick={() => toggle(!!el.glow, 'glow', { glow: { color: ink, sizeMm: r(0.12) } }, { glow: undefined })}>Glow</button>
+        <button className={`btn btn-small ${el.extrude ? 'btn-on' : ''}`} onClick={() => toggle(!!el.extrude, '3D', { extrude: { color: '#111111', depthMm: r(0.08), angleDeg: 45 } }, { extrude: undefined })}>3D</button>
+        <button className={`btn btn-small ${el.outline2 ? 'btn-on' : ''}`} onClick={() => toggle(!!el.outline2, 'die-cut border', { outline2: { color: '#ffffff', widthMm: r(0.08) } }, { outline2: undefined })}>Die-cut border</button>
+      </div>
+      {el.shadow && (
+        <div className="field-row">
+          <label className="field"><span>Shadow</span><ColorInput value={el.shadow.color} label="Shadow colour" apply={(d, c) => updateElement(d, spreadId, el.id, { shadow: { ...el.shadow!, color: c } })} /></label>
+          <NumField label="Offset" value={el.shadow.dxMm} min={0} max={40} step={0.1} suffix="mm" apply={live((v) => ({ shadow: { ...el.shadow!, dxMm: v, dyMm: v } }))} undoLabel="Shadow offset" />
+        </div>
+      )}
+      {el.glow && (
+        <div className="field-row">
+          <label className="field"><span>Glow</span><ColorInput value={el.glow.color} label="Glow colour" apply={(d, c) => updateElement(d, spreadId, el.id, { glow: { ...el.glow!, color: c } })} /></label>
+          <NumField label="Size" value={el.glow.sizeMm} min={0.2} max={40} step={0.1} suffix="mm" apply={live((v) => ({ glow: { ...el.glow!, sizeMm: v } }))} undoLabel="Glow size" />
+        </div>
+      )}
+      {el.extrude && (
+        <div className="field-row">
+          <label className="field"><span>3D side</span><ColorInput value={el.extrude.color} label="3D colour" apply={(d, c) => updateElement(d, spreadId, el.id, { extrude: { ...el.extrude!, color: c } })} /></label>
+          <NumField label="Depth" value={el.extrude.depthMm} min={0.2} max={40} step={0.1} suffix="mm" apply={live((v) => ({ extrude: { ...el.extrude!, depthMm: v } }))} undoLabel="3D depth" />
+        </div>
+      )}
+      {el.outline2 && (
+        <div className="field-row">
+          <label className="field"><span>Border</span><ColorInput value={el.outline2.color} label="Die-cut border colour" apply={(d, c) => updateElement(d, spreadId, el.id, { outline2: { ...el.outline2!, color: c } })} /></label>
+          <NumField label="Width" value={el.outline2.widthMm} min={0.1} max={20} step={0.1} suffix="mm" apply={live((v) => ({ outline2: { ...el.outline2!, widthMm: v } }))} undoLabel="Border width" />
+        </div>
+      )}
     </div>
   );
 }
@@ -361,22 +453,12 @@ export function PhotoShapeControls({ el, spreadId }: { el: ImageElement; spreadI
 // ---- text effects ----------------------------------------------------------------------------------
 
 export function TextEffects({ el, spreadId }: { el: TextElement; spreadId: string }) {
-  const doc = useEditor((s) => s.doc)!;
   const { run, gesture, endGesture } = useEditor.getState();
   const upd = (label: string, patch: Partial<TextElement>) => run(label, (d) => updateElement(d, spreadId, el.id, { ...patch, styleLinked: false }));
   const live = (patch: (v: number) => Partial<TextElement>) => (d: BookDocument, v: number) => updateElement(d, spreadId, el.id, patch(v));
   const shadow = el.shadow;
   return (
     <div className="stack">
-      <div className="field">
-        <span>Letters</span>
-        <div className="seg seg-wide">
-          <button className={!el.gradient ? 'on' : ''} onClick={() => upd('Solid text colour', { gradient: undefined })}>Solid</button>
-          <button className={el.gradient ? 'on' : ''} onClick={() => !el.gradient && upd('Gradient text', { gradient: defaultGradient(doc, el.color) })}>Gradient</button>
-        </div>
-      </div>
-      {el.gradient && <GradientFields value={el.gradient} label="Text" apply={(d, g) => updateElement(d, spreadId, el.id, { gradient: g, styleLinked: false })} />}
-
       <label className="field">
         <span>Curve — {el.arch ? `${Math.abs(el.arch)}% ${el.arch > 0 ? 'arch' : 'smile'}` : 'straight'}</span>
         <input
@@ -426,82 +508,71 @@ export function TextEffects({ el, spreadId }: { el: TextElement; spreadId: strin
           </label>
         </>
       )}
-    </div>
-  );
-}
 
-// ---- colour grade ----------------------------------------------------------------------------------
-
-const SWATCH: [number, number, number][] = [[214, 98, 82], [236, 196, 112], [96, 160, 120], [84, 132, 196], [230, 216, 200]];
-
-/** Brightness / contrast / saturation / warmth / fade sliders for a grade, wherever it lives. */
-function GradeSliders({ value, apply, label }: { value: ColorGrade; apply: (d: BookDocument, next: ColorGrade | undefined) => BookDocument; label: string }) {
-  const { run, gesture, endGesture } = useEditor.getState();
-  const slider = (key: 'brightness' | 'contrast' | 'saturation' | 'warmth' | 'fade', name: string, min = -100) => (
-    <label className="field" key={key}>
-      <span>{name} — {value[key] > 0 ? '+' : ''}{value[key]}</span>
-      <input
-        type="range" min={min} max={100} step={1} value={value[key]} aria-label={`${label} ${name.toLowerCase()}`}
-        onChange={(e) => gesture((d) => apply(d, { ...value, [key]: Number(e.target.value), preset: 'custom' }))}
-        onPointerUp={() => endGesture(`${label}: ${name.toLowerCase()}`)} onKeyUp={() => endGesture(`${label}: ${name.toLowerCase()}`)}
-        onDoubleClick={() => run(`Reset ${name.toLowerCase()}`, (d) => apply(d, { ...value, [key]: 0, preset: 'custom' }))}
-      />
-    </label>
-  );
-  return (
-    <>
-      {slider('brightness', 'Brightness')}
-      {slider('contrast', 'Contrast')}
-      {slider('saturation', 'Saturation')}
-      {slider('warmth', 'Warmth')}
-      {slider('fade', 'Fade', 0)}
-    </>
-  );
-}
-
-export function GradeControls() {
-  const grade = useEditor((s) => s.doc?.grade) ?? NO_GRADE;
-  const { run } = useEditor.getState();
-  const apply = (d: BookDocument, next: ColorGrade | undefined) => ({ ...d, grade: next && !isNeutralGrade(next) ? next : undefined });
-  return (
-    <div className="stack">
-      <div className="grade-presets">
-        {GRADE_PRESETS.map((p) => {
-          const g = gradeFromPreset(p.id);
-          return (
-            <button key={p.id} className={`grade-preset ${grade.preset === p.id || (p.id === 'none' && isNeutralGrade(grade)) ? 'on' : ''}`} onClick={() => run(`Grade: ${p.name}`, (d) => apply(d, p.id === 'none' ? undefined : g))} title={p.name}>
-              <span className="grade-swatch">
-                {SWATCH.map((c, i) => <i key={i} style={{ background: `rgb(${gradeColor(g, c).join(',')})` }} />)}
-              </span>
-              <span className="small">{p.name}</span>
-            </button>
-          );
-        })}
+      <div className="field">
+        <span>3D letters</span>
+        <div className="seg seg-wide">
+          <button className={!el.extrude ? 'on' : ''} onClick={() => upd('Flat letters', { extrude: undefined })}>Flat</button>
+          <button className={el.extrude ? 'on' : ''} onClick={() => !el.extrude && upd('3D letters', { extrude: { color: darker(el.color), depthMm: Math.max(0.8, el.fontSizePt * 0.035), angleDeg: 45 } })}>Block</button>
+        </div>
       </div>
-      <GradeSliders value={grade} apply={apply} label="Grade" />
-      <p className="muted small">Applies to every photo on the poster (and the background image), on screen and in the PDF. Text and shapes keep their colours. Double-click a slider to reset it.</p>
+      {el.extrude && (
+        <>
+          <div className="field-row">
+            <label className="field">
+              <span>Side colour</span>
+              <ColorInput value={el.extrude.color} label="3D side colour" apply={(d, c) => updateElement(d, spreadId, el.id, { extrude: { ...el.extrude!, color: c } })} />
+            </label>
+            <NumField label="Depth" value={el.extrude.depthMm} min={0.2} max={30} step={0.1} suffix="mm" apply={live((v) => ({ extrude: { ...el.extrude!, depthMm: v } }))} undoLabel="3D depth" />
+          </div>
+          <label className="field">
+            <span>Direction — {Math.round(el.extrude.angleDeg)}°</span>
+            <input type="range" min={0} max={359} step={1} value={el.extrude.angleDeg} aria-label="3D direction"
+              onChange={(e) => gesture((d) => updateElement(d, spreadId, el.id, { extrude: { ...el.extrude!, angleDeg: Number(e.target.value) } }))}
+              onPointerUp={() => endGesture('3D direction')} onKeyUp={() => endGesture('3D direction')} />
+          </label>
+        </>
+      )}
+
+      <div className="field">
+        <span>Glow</span>
+        <div className="seg seg-wide">
+          <button className={!el.glow ? 'on' : ''} onClick={() => upd('No glow', { glow: undefined })}>None</button>
+          <button className={el.glow ? 'on' : ''} onClick={() => !el.glow && upd('Neon glow', { glow: { color: el.color, sizeMm: Math.max(0.8, el.fontSizePt * 0.05) } })}>Neon</button>
+        </div>
+      </div>
+      {el.glow && (
+        <div className="field-row">
+          <label className="field">
+            <span>Glow colour</span>
+            <ColorInput value={el.glow.color} label="Glow colour" apply={(d, c) => updateElement(d, spreadId, el.id, { glow: { ...el.glow!, color: c } })} />
+          </label>
+          <NumField label="Size" value={el.glow.sizeMm} min={0.2} max={20} step={0.1} suffix="mm" apply={live((v) => ({ glow: { ...el.glow!, sizeMm: v } }))} undoLabel="Glow size" />
+        </div>
+      )}
+
+      <div className="field-row">
+        <label className="field">
+          <span>Outer outline</span>
+          <ColorInput value={el.outline2?.color ?? '#000000'} label="Outer outline" apply={(d, c) => updateElement(d, spreadId, el.id, { outline2: { color: c, widthMm: el.outline2?.widthMm || Math.max(0.3, el.fontSizePt * 0.02) }, styleLinked: false })} />
+        </label>
+        <NumField label="Width" value={el.outline2?.widthMm ?? 0} min={0} max={10} step={0.1} suffix="mm" apply={live((v) => ({ outline2: v ? { color: el.outline2?.color ?? '#000000', widthMm: v } : undefined }))} undoLabel="Outer outline" />
+      </div>
+
+      <label className="field">
+        <span>Slant — {el.skewDeg ? `${Math.round(el.skewDeg)}°` : 'upright'}</span>
+        <input type="range" min={-30} max={30} step={1} value={el.skewDeg ?? 0} aria-label="Slant"
+          onChange={(e) => gesture((d) => updateElement(d, spreadId, el.id, { skewDeg: Number(e.target.value) || undefined }))}
+          onPointerUp={() => endGesture('Slant text')} onKeyUp={() => endGesture('Slant text')} onDoubleClick={() => upd('Upright text', { skewDeg: undefined })} />
+      </label>
     </div>
   );
 }
 
-/** One photo's own adjustments (on top of which the poster's grade still applies). */
-export function PhotoAdjustControls({ el, spreadId, analysis }: { el: ImageElement; spreadId: string; analysis: Parameters<typeof autoAdjust>[0] }) {
-  const { run } = useEditor.getState();
-  const value = el.adjust ?? NO_GRADE;
-  const apply = (d: BookDocument, next: ColorGrade | undefined) => updateElement(d, spreadId, el.id, { adjust: next && !isNeutralGrade(next) ? next : undefined });
-  const adjusted = !isNeutralGrade(el.adjust);
-  return (
-    <div className="stack">
-      <div className="btn-grid">
-        <button className={`btn btn-small ${el.adjust?.preset === 'auto' ? 'btn-on' : ''}`} onClick={() => run('Auto-enhance photo', (d) => apply(d, autoAdjust(analysis)))} title="Fix exposure, add a little contrast and colour, and neutralise a colour cast">
-          <Icon name="sparkle" /> Auto-enhance
-        </button>
-        <button className={`btn btn-small ${el.adjust?.mono === 'bw' ? 'btn-on' : ''}`} onClick={() => run(el.adjust?.mono === 'bw' ? 'Colour photo' : 'Black & white photo', (d) => apply(d, { ...value, mono: el.adjust?.mono === 'bw' ? undefined : 'bw', preset: 'custom' }))}>
-          Black & white
-        </button>
-      </div>
-      <GradeSliders value={value} apply={apply} label="Photo" />
-      {adjusted && <button className="link small" onClick={() => run('Reset photo adjustments', (d) => apply(d, undefined))}>Reset adjustments</button>}
-    </div>
-  );
+/** A darker shade of a colour, for 3D sides. */
+function darker(hex: string): string {
+  const x = hex.replace('#', '').padEnd(6, '0');
+  const [r, g, b] = [0, 2, 4].map((i) => parseInt(x.slice(i, i + 2), 16) || 0);
+  const f = (v: number) => Math.round(v * 0.45).toString(16).padStart(2, '0');
+  return `#${f(r)}${f(g)}${f(b)}`;
 }

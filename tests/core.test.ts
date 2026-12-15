@@ -63,8 +63,11 @@ describe('templates', () => {
         for (const r of resolveTemplate(t, side, book.settings, style)) {
           expect(r.rect.w).toBeGreaterThan(0);
           expect(r.rect.h).toBeGreaterThan(0);
-          const box = side === 'spread' ? spreadBleedRect(book.settings) : r.slot.box === 'bleed' ? pageBleedRect(side, book.settings) : pageContentRect(side, book.settings, style);
-          expect(containsRect(box, r.rect)).toBe(true);
+          const box = side === 'spread' ? spreadBleedRect(book.settings) : r.slot.box === 'bleed' || r.slot.to ? pageBleedRect(side, book.settings) : pageContentRect(side, book.settings, style);
+          // Words turned on end take up their box sideways.
+          const turned = Math.abs(Math.abs(r.rotationDeg) - 90) < 1;
+          const rect = turned ? { x: r.rect.x + (r.rect.w - r.rect.h) / 2, y: r.rect.y + (r.rect.h - r.rect.w) / 2, w: r.rect.h, h: r.rect.w } : r.rect;
+          expect(containsRect(box, rect), `${t.id} ${side}`).toBe(true);
         }
       }
     }
@@ -268,7 +271,9 @@ describe('architecture boundaries', () => {
       // Comments may cite documentation; code may not contain remote URLs.
       const src = readFileSync(f, 'utf8').split('\n').filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join('\n');
       const urls = src.match(/https?:\/\/[^\s'"`)]+/g) ?? [];
-      expect(urls.filter((u) => !/^https?:\/\/(127\.0\.0\.1|localhost)/.test(u)), f).toEqual([]);
+      // The SVG namespace is a name every SVG must carry, never an address anything fetches.
+      const local = (u: string) => /^https?:\/\/(127\.0\.0\.1|localhost)/.test(u) || u === 'http://www.w3.org/2000/svg';
+      expect(urls.filter((u) => !local(u)), f).toEqual([]);
     }
   });
 });

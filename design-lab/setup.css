@@ -1,0 +1,73 @@
+/* Setup questionnaire prototype. Chrome echoes the app's dark UI so it can be judged in context. */
+.setup-proto { --q: #1f1f21; --panel: #29292c; --line: #3b3b40; --text: #ececec; --dim: #a3a3a8; --gold: #e2b36b; overflow: hidden; }
+.layout { display: grid; grid-template-columns: 440px 1fr; height: 100vh; }
+.questions { background: var(--q); border-right: 1px solid var(--line); overflow-y: auto; }
+#question { padding: 28px 30px 40px; display: flex; flex-direction: column; min-height: 100%; }
+
+.progress { display: flex; gap: 6px; margin-bottom: 14px; }
+.dot { flex: 1; height: 4px; border: 0; border-radius: 2px; background: var(--line); cursor: pointer; padding: 0; }
+.dot.done { background: #6f6a5f; }
+.dot.now { background: var(--gold); }
+.dot:disabled { cursor: default; }
+.count { color: var(--dim); font-size: 12px; margin-bottom: 6px; }
+#question h1 { font-size: 26px; font-weight: 500; margin: 0 0 6px; letter-spacing: -0.01em; }
+.hint { color: var(--dim); margin: 0 0 22px; font-size: 13.5px; }
+
+.answers { display: grid; gap: 10px; }
+.answers-grid { grid-template-columns: 1fr 1fr; }
+.opt { display: grid; gap: 10px; text-align: left; font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; cursor: pointer; }
+.opt:hover { border-color: #5a5a60; }
+.opt.on { border-color: var(--gold); box-shadow: 0 0 0 1px var(--gold) inset; }
+.opt-text { display: grid; gap: 4px; }
+.opt-text strong { font-weight: 500; font-size: 14.5px; }
+.opt-hint { color: var(--dim); font-size: 12.5px; line-height: 1.45; }
+.tags { display: block; color: var(--gold); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: 2px; }
+.badge { justify-self: start; font-size: 10.5px; color: #222; background: var(--gold); border-radius: 3px; padding: 1px 6px; }
+.opt-visual .spread { box-shadow: 0 2px 10px rgba(0,0,0,.35); }
+.more { color: var(--dim); font-size: 12px; margin: 6px 0 0; }
+.more a { color: var(--text); }
+
+.swatches { display: flex; gap: 0; height: 34px; border-radius: 6px; overflow: hidden; border: 1px solid rgba(255,255,255,.08); }
+.swatches i { flex: 1; }
+.swatches i:first-child { flex: 2; }
+
+.fields { display: grid; gap: 10px; margin-bottom: 6px; }
+.field { display: grid; gap: 5px; font-size: 12px; color: var(--dim); }
+.field input { font: inherit; font-size: 14px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 7px; padding: 8px 10px; }
+.answers-covers { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
+.opt-cover { padding: 10px; }
+.opt-cover .opt-hint { display: none; }
+
+.summary { margin: 0; display: grid; gap: 0; border-top: 1px solid var(--line); }
+.summary-row { display: grid; grid-template-columns: 90px 1fr auto; gap: 10px; align-items: baseline; padding: 11px 0; border-bottom: 1px solid var(--line); }
+.summary dt { color: var(--dim); font-size: 12.5px; }
+.summary dd { margin: 0; }
+.link { font: inherit; font-size: 12.5px; background: none; border: 0; color: var(--gold); cursor: pointer; padding: 0; }
+
+.nav { margin-top: auto; padding-top: 26px; display: flex; justify-content: space-between; }
+.btn { font: inherit; font-size: 14px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 9px 18px; cursor: pointer; }
+.btn:disabled { opacity: .4; cursor: default; }
+.btn-primary { background: var(--gold); color: #1c1c1c; border-color: var(--gold); font-weight: 500; }
+
+/* Preview */
+.preview { background: #2d2c2a; overflow-y: auto; padding: 26px 34px 40px; }
+.preview-empty { color: var(--dim); margin-top: 30vh; text-align: center; }
+.preview-head { color: var(--dim); font-size: 13px; margin-bottom: 14px; }
+.preview-head strong { color: var(--text); font-weight: 500; }
+.stage { display: grid; gap: 22px; max-width: 1100px; }
+.strip-label { color: var(--dim); font-size: 12px; margin: 30px 0 10px; }
+.strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+
+/* A front cover: the right half of a rendered spread. */
+.cover { position: relative; width: 100%; aspect-ratio: 240 / 300; overflow: hidden; border-radius: 2px 6px 6px 2px; box-shadow: 0 2px 10px rgba(0,0,0,.35); }
+.cover-inner { position: absolute; top: 0; left: -100%; width: 200%; }
+.cover-inner .spread { box-shadow: none; }
+.cover-inner .fold { display: none; }
+.cover-large { max-width: 380px; box-shadow: 4px 6px 30px rgba(0,0,0,.5), inset 6px 0 8px -6px rgba(0,0,0,.4); }
+
+/* Narrow windows: give the book more room. */
+@media (max-width: 1100px) {
+  .layout { grid-template-columns: 340px 1fr; }
+  #question { padding: 22px 20px 30px; }
+  .preview { padding: 20px; }
+}
