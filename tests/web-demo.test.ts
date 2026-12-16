@@ -61,7 +61,6 @@ vi.stubGlobal('localStorage', {
 vi.stubGlobal('window', new EventTarget());
 vi.stubGlobal('fetch', async (url: string) => ({
   ok: true,
-  json: async () => ({ trip: 'Amalfi Coast', photos: [{ file: 'a.jpg' }] }),
   arrayBuffer: async () => new ArrayBuffer(8),
   url,
 }));
@@ -78,16 +77,16 @@ beforeEach(() => {
 });
 
 describe('web demo projects', () => {
-  it('sets up all three on a first visit, and marks them', async () => {
+  it('sets up both on a first visit, and marks them', async () => {
     const seen: number[] = [];
     const off = onDemoChange(() => seen.push(1));
     const ids = await ensureDemo();
     off();
-    expect(store.created).toEqual(['Amalfi Coast', 'Lemon grove', 'Japanese teas']);
+    expect(store.created).toEqual(['China 2026', 'Japanese teas']);
     expect(demoIds()).toEqual(ids);
-    expect(Object.keys(ids).sort()).toEqual(['book', 'poster', 'tea']);
+    expect(Object.keys(ids).sort()).toEqual(['book', 'tea', 'version']);
     expect(isDemoProject(ids.tea!)).toBe(true);
-    expect(demoPieceOf(ids.poster!)).toBe('poster');
+    expect(demoPieceOf(ids.book!)).toBe('book');
     expect(seen.length).toBeGreaterThan(0);
     expect(demoBuilding()).toBeNull();
   });
@@ -105,7 +104,7 @@ describe('web demo projects', () => {
   it('adds only what a demo set up before it existed is missing', async () => {
     const ids = await ensureDemo();
     store.live.delete(ids.tea!);
-    local.set('photobook:demo', JSON.stringify({ book: ids.book, poster: ids.poster }));
+    local.set('photobook:demo', JSON.stringify({ book: ids.book, version: ids.version }));
     store.created.length = 0;
     const next = await ensureDemo();
     expect(store.created).toEqual(['Japanese teas']);
@@ -115,11 +114,11 @@ describe('web demo projects', () => {
 
   it('puts a deleted demo project back instead of making a new one', async () => {
     const ids = await ensureDemo();
-    store.trashed.set(ids.poster!, store.live.get(ids.poster!)!);
-    store.live.delete(ids.poster!);
+    store.trashed.set(ids.tea!, store.live.get(ids.tea!)!);
+    store.live.delete(ids.tea!);
     store.created.length = 0;
     expect(await ensureDemo()).toEqual(ids);
-    expect(store.calls).toEqual([`restore ${ids.poster}`]);
+    expect(store.calls).toEqual([`restore ${ids.tea}`]);
     expect(store.created).toEqual([]);
   });
 
@@ -128,16 +127,27 @@ describe('web demo projects', () => {
     store.created.length = 0;
     const next = await resetDemo('book');
     expect(store.calls).toEqual([`trash ${ids.book}`, `purge ${ids.book}`]);
-    expect(store.created).toEqual(['Amalfi Coast']);
+    expect(store.created).toEqual(['China 2026']);
     expect(next.book).not.toBe(ids.book);
-    expect(next.poster).toBe(ids.poster);
     expect(next.tea).toBe(ids.tea);
     expect(isDemoProject(ids.book!)).toBe(false);
+  });
+
+  it('replaces an older demo: the made-up book and the Lemon grove poster go, the tea poster stays', async () => {
+    const old = { book: 'old-book', poster: 'old-poster', tea: 'old-tea' };
+    for (const [id, title] of [['old-book', 'Amalfi Coast'], ['old-poster', 'Lemon grove'], ['old-tea', 'Japanese teas']]) store.live.set(id, { id, title });
+    local.set('photobook:demo', JSON.stringify(old));
+    const ids = await ensureDemo();
+    expect(store.calls).toEqual(['trash old-book', 'purge old-book', 'trash old-poster', 'purge old-poster']);
+    expect(store.created).toEqual(['China 2026']);
+    expect(ids.tea).toBe('old-tea');
+    expect(ids.poster).toBeUndefined();
+    expect(isDemoProject('old-poster')).toBe(false);
   });
 
   it('sets up once when asked twice at the same time', async () => {
     const [a, b] = await Promise.all([ensureDemo(), ensureDemo()]);
     expect(a).toEqual(b);
-    expect(store.created).toHaveLength(3);
+    expect(store.created).toHaveLength(2);
   });
 });
