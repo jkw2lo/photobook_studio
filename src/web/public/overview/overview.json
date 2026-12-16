@@ -27,7 +27,7 @@
   ],
 
   "screens": [
-    { "src": "desktop.png", "alt": "Photobook Studio editing a travel journal: the photo library on the left, a spread of tilted prints on warm paper in the middle, the Layout section's book templates on the right and every spread along the bottom", "caption": "A sample trip, drafted as a travel journal" }
+    { "src": "desktop.png", "alt": "Photobook Studio with a China trip book open: a Great Wall panorama across a spread, the library of trip photos on the left, and the Editorial Travel template with its colour themes on the right", "caption": "A China trip book, in the Editorial Travel design" }
   ],
 
   "facts": {
