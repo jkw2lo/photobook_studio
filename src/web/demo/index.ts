@@ -32,7 +32,7 @@ async function until(test: () => boolean, ms = 6000) {
 }
 
 /** The demo's book (or poster), opened with the app's own route, once its pages are on screen. */
-async function openProject(which: 'book' | 'poster' | 'tea') {
+async function openProject(which: 'book' | 'tea') {
   const id = demoIds()?.[which];
   if (!id) return;
   if (location.hash !== `#/book/${id}`) location.hash = `#/book/${id}`;
@@ -75,7 +75,7 @@ async function startDemoWelcome() {
     id: 'photobook-studio',
     name: 'Photobook Studio',
     accent: '#e7a65f',
-    demo: 'A three-day Amalfi Coast trip drafted into a travel journal and a lemon grove poster, plus a Japanese teas poster designed by hand.',
+    demo: 'China 2026, a 66-page book of a trip to Beijing and Tianjin, and a Japanese teas poster: both real projects, made in the desktop editor.',
     fresh: 'Make your own book: import a folder of photos and it drafts the pages. The demo projects stay alongside, marked Demo.',
     // Nothing of the visitor's own yet (the demo projects don't count).
     isEmpty: async () => {
@@ -98,13 +98,7 @@ async function startDemoWelcome() {
         go: home,
         el: '.project-grid',
         title: 'Your books',
-        text: 'Everything you make lives here, in this browser. The demo has Amalfi Coast, a 24-page travel journal, and two posters: Lemon grove and Japanese teas.',
-      },
-      {
-        go: () => openProject('poster'),
-        el: ['main.stage .canvas', 'main.stage'],
-        title: 'A poster in one click',
-        text: 'Lemon grove is an automatic collage of the same photos. Arrange and Shuffle try other layouts; the side panel changes the style, spacing and photo shapes.',
+        text: 'Everything you make lives here, in this browser. The demo has two real projects: China 2026, a trip book, and Japanese teas, a poster.',
       },
       {
         go: async () => {
@@ -112,14 +106,14 @@ async function startDemoWelcome() {
           else await home();
         },
         el: ['main.stage .canvas', 'main.stage'],
-        title: 'Or design it yourself',
+        title: 'A poster designed by hand',
         text: 'Japanese teas was made by hand from scanned tea labels: photos cut out along their edges, some turned into black-and-white negatives, over a background photo.',
       },
       {
         go: () => openProject('book'),
         el: ['.library .grid', '.library'],
         title: 'The library',
-        text: '22 photos from three days. The boat burst is grouped, an exact copy of the sunset is flagged and hidden, and ★ keeps a photo in every draft.',
+        text: '76 photos from the trip: photos from the camera, scanned stamps and souvenirs, and cut-outs shown on a checkerboard. In book marks the ones on a page.',
       },
       {
         go: async () => {
@@ -128,8 +122,8 @@ async function startDemoWelcome() {
           await until(() => !!document.querySelector('main.stage .overview'));
         },
         el: ['main.stage .overview', 'main.stage'],
-        title: 'A first draft for you',
-        text: 'Import a folder and it lays out the whole book: a chapter per day, the best shot of each burst, and room for your words.',
+        title: 'The whole book at a glance',
+        text: 'Import a folder and it drafts the whole book for you. This one started from a draft and was then arranged by hand, page by page.',
       },
       {
         go: async () => {
@@ -151,7 +145,7 @@ async function startDemoWelcome() {
         },
         el: ['.book-templates', '.inspector'],
         title: 'Templates that restyle',
-        text: 'One click sets the type, paper, cover and colour grade for the whole book. This is Travel journal; try Year in review.',
+        text: 'One click restyles the whole book: type, paper, layouts and cover. This is Editorial Travel, one of six Editions; try Japanese Quiet.',
       },
       {
         go: () => openProject('book'),

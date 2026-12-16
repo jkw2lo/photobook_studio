@@ -1,64 +1,41 @@
-import { applyBookTemplate, generatePoster, reconcileCover, refreshContents, type BackgroundImage, type BookDocument, type Element, type PhotoAsset } from '../../core';
+import { type BackgroundImage, type BindingId, type BookDocument, type Element, type PrinterId } from '../../core';
 import { api, type ImportJob } from '../api';
-import { initialCollageSettings } from '../components/PosterUI';
+import chinaRecipe from './china-book.json';
 import teaRecipe from './tea-poster.json';
-import { DEMO_PIECES, demoIds, saveDemoIds, setDemoBuilding, type DemoIds, type DemoPiece } from './status';
+import { DEMO_PIECES, DEMO_VERSION, demoIds, saveDemoIds, setDemoBuilding, type DemoIds, type DemoPiece } from './status';
 
-// The web version's demo: someone a few weeks after a three-day trip along the Amalfi Coast. The
-// sample photos (made-up illustrations, see scripts/make-demo.ts) go through the real import —
-// EXIF, thumbnails, analysis — then the book is drafted with the Travel journal template and a
-// poster is made from the same photos, exactly as the app's own buttons do it. A second poster is
-// rebuilt from the recipe of one designed by hand. The demo is always there: whatever is missing
-// (a first visit, a demo set up before a piece existed, a project deleted) is set up again.
+// The web version's demo is two real projects, rebuilt in the visitor's browser from recipes: the
+// China 2026 trip book and the Japanese teas poster, both made in the desktop editor. Each recipe is
+// the project itself with every photo named by its file; web-sized copies of the photos (dates
+// kept, location and camera details removed) go through the real import, then the project is put
+// back together around them. The demo is always there: whatever is missing (a first visit, a demo
+// from an older version, a project deleted) is set up again.
 
 const BASE = `${import.meta.env.BASE_URL}demo/`;
 /** WebNotes' own open/closed setting. */
 const NOTES_KEY = 'photobook:webNotesOpen';
 
-/** How long ago the trip started: about three weeks, so the demo never looks stale. */
-const TRIP_DAYS_AGO = 23;
-
 export { demoIds, type DemoIds };
 
-interface Manifest {
-  trip: string;
-  photos: { file: string; favorite?: boolean }[];
-}
+const TYPES: Record<string, string> = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp' };
+const typeOf = (name: string) => TYPES[name.split('.').pop()!.toLowerCase()] ?? 'application/octet-stream';
 
-const p2 = (n: number) => String(n).padStart(2, '0');
-
-/** The photo's EXIF placeholder dates (2000:01:0D) moved to the trip's real days. */
-function redate(bytes: Uint8Array, start: Date): Uint8Array {
-  const pattern = [...'2000:01:0'].map((c) => c.charCodeAt(0));
-  for (let i = 0; i + pattern.length < bytes.length; i++) {
-    if (!pattern.every((c, k) => bytes[i + k] === c)) continue;
-    const day = bytes[i + pattern.length] - 48;
-    if (day < 1 || day > 9) continue;
-    const d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + day - 1);
-    const text = `${d.getFullYear()}:${p2(d.getMonth() + 1)}:${p2(d.getDate())}`;
-    for (let k = 0; k < 10; k++) bytes[i + k] = text.charCodeAt(k);
-  }
-  return bytes;
-}
-
-async function photoFiles(m: Manifest, onProgress: (text: string) => void): Promise<File[]> {
-  const today = new Date();
-  const start = new Date(today.getFullYear(), today.getMonth(), today.getDate() - TRIP_DAYS_AGO);
+/** Fetch a recipe's photos from the demo folder and hand them to the import as one folder. */
+async function fetchPhotos(dir: string, names: string[], label: string, onProgress: (text: string) => void): Promise<string> {
   const files: File[] = [];
-  for (const [i, p] of m.photos.entries()) {
-    onProgress(`Fetching the sample photos… ${i + 1} / ${m.photos.length}`);
-    const r = await fetch(BASE + p.file);
-    if (!r.ok) throw new Error(`Couldn't load ${p.file}`);
-    const bytes = redate(new Uint8Array(await r.arrayBuffer()), start);
-    files.push(new File([bytes as BlobPart], p.file, { type: 'image/jpeg', lastModified: start.getTime() }));
+  for (const [i, name] of names.entries()) {
+    onProgress(`Fetching ${label}… ${i + 1} / ${names.length}`);
+    const r = await fetch(`${BASE}${dir}${name}`);
+    if (!r.ok) throw new Error(`Couldn't load ${name}`);
+    files.push(new File([await r.arrayBuffer()], name, { type: typeOf(name) }));
   }
-  return files;
+  return api.web!.registerFiles(files);
 }
 
 async function importInto(projectId: string, folder: string, onProgress: (text: string) => void): Promise<ImportJob> {
   let job = await api.startImport(projectId, folder);
   while (job.status === 'scanning' || job.status === 'running') {
-    onProgress(`Importing the sample photos… ${job.processed} / ${job.total || '…'}`);
+    onProgress(`Importing the photos… ${job.processed} / ${job.total || '…'}`);
     await new Promise((r) => setTimeout(r, 300));
     job = await api.job(job.id);
   }
@@ -66,8 +43,16 @@ async function importInto(projectId: string, folder: string, onProgress: (text: 
   return job;
 }
 
-/** What the store does after every edit: keep the cover and the contents page in step. */
-const settle = (doc: BookDocument) => refreshContents(reconcileCover(doc));
+/** A recipe's `file:<name>` photo references, swapped for the ids the import gave those photos. */
+function withPhotos<T>(value: T, byFile: Map<string, string>): T {
+  const walk = (v: unknown): unknown => {
+    if (typeof v === 'string') return v.startsWith('file:') ? byFile.get(v.slice(5)) ?? v : v;
+    if (Array.isArray(v)) return v.map(walk);
+    if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]));
+    return v;
+  };
+  return walk(value) as T;
+}
 
 async function save(doc: BookDocument, revision: number) {
   return (await api.saveProject(doc, revision)).revision;
@@ -95,6 +80,18 @@ const withLock = <T,>(fn: () => Promise<T>): Promise<T> =>
 
 async function setUp(onProgress: (text: string) => void): Promise<DemoIds> {
   const ids: DemoIds = { ...demoIds() };
+  // A demo from an older version: its book (and the old Lemon grove poster) go, the tea poster stays.
+  if ((ids.version ?? 1) < DEMO_VERSION) {
+    for (const id of [ids.version ? undefined : ids.book, ids.poster]) {
+      if (!id) continue;
+      await api.trashProject(id).catch(() => undefined);
+      await api.purgeProject(id).catch(() => undefined);
+    }
+    if (!ids.version) delete ids.book;
+    delete ids.poster;
+    ids.version = DEMO_VERSION;
+    saveDemoIds(ids);
+  }
   const live = new Set((await api.listProjects()).map((p) => p.id));
   const trashed = new Set((await api.deletedProjects()).map((p) => p.id));
   const missing: DemoPiece[] = [];
@@ -127,11 +124,7 @@ async function setUp(onProgress: (text: string) => void): Promise<DemoIds> {
     show();
   };
   report(text);
-  if (missing.includes('book') || missing.includes('poster')) {
-    const made = await makeTrip({ book: missing.includes('book'), poster: missing.includes('poster') }, report, created);
-    if (made.book) done('book', made.book);
-    if (made.poster) done('poster', made.poster);
-  }
+  if (missing.includes('book')) done('book', await makeBook(report, created));
   if (missing.includes('tea')) done('tea', await makeTeaPoster(report, created));
   return ids;
 }
@@ -162,45 +155,30 @@ export async function loadDemo(onProgress: (text: string) => void): Promise<Demo
   return ids;
 }
 
-/** The Amalfi Coast book and/or the Lemon grove poster, from the sample trip's photos. */
-async function makeTrip(want: { book: boolean; poster: boolean }, onProgress: (text: string) => void, created: Created): Promise<DemoIds> {
-  const manifest = (await (await fetch(`${BASE}manifest.json`)).json()) as Manifest;
-  const files = await photoFiles(manifest, onProgress);
-  const folder = api.web!.registerFiles(files);
-  const out: DemoIds = {};
+interface BookRecipe {
+  title: string;
+  sizeId: string;
+  printerId: PrinterId;
+  bindingId: BindingId;
+  photos: string[];
+  doc: Omit<BookDocument, 'id'>;
+}
 
-  // The book: imported, a few favourites (★), the exact copy of a photo (whichever of the two the
-  // import flagged) hidden, then drafted from the template.
-  if (want.book) {
-    const book = await api.createProject({ title: manifest.trip, sizeId: 'lulu-sq85', printerId: 'lulu', bindingId: 'hardcover', stylePresetId: 'editorial', pages: 24 });
-    created(book.doc.id);
-    await importInto(book.doc.id, folder, onProgress);
-    onProgress('Drafting the book…');
-    let assets: PhotoAsset[] = await api.assets(book.doc.id);
-    for (const p of manifest.photos) {
-      const a = assets.find((x) => x.fileName === p.file);
-      if (a && p.favorite) await api.patchAsset(book.doc.id, a.id, { favorite: true });
-    }
-    for (const a of assets) if (a.exactDuplicateOf) await api.patchAsset(book.doc.id, a.id, { excluded: true });
-    assets = await api.assets(book.doc.id);
-    const drafted = settle(applyBookTemplate(book.doc, assets, 'travel-journal', { targetPages: 24 }).doc);
-    await save(drafted, book.revision);
-    out.book = drafted.id;
-  }
-
-  // The poster: the same photos (already in the library, so nothing is stored twice), an auto collage.
-  if (want.poster) {
-    onProgress('Making the poster…');
-    const poster = await api.createProject({ title: 'Lemon grove', sizeId: 'p12x18', product: 'poster' });
-    created(poster.doc.id);
-    await importInto(poster.doc.id, folder, onProgress);
-    const posterAssets = await api.assets(poster.doc.id);
-    const usable = posterAssets.filter((a) => !a.excluded && !a.missing).length;
-    const collage = generatePoster(poster.doc, posterAssets, { ...initialCollageSettings(poster.doc, usable), photoCount: 9 }).doc;
-    await save(collage, poster.revision);
-    out.poster = collage.id;
-  }
-  return out;
+/**
+ * The book: China 2026, a trip to Beijing and Tianjin made in the desktop editor (Editorial Travel,
+ * then arranged by hand), rebuilt here from its recipe with the demo's own copies of its photos.
+ */
+async function makeBook(onProgress: (text: string) => void, created: Created): Promise<string> {
+  const recipe = chinaRecipe as unknown as BookRecipe;
+  const folder = await fetchPhotos('china/', recipe.photos, "the book's photos", onProgress);
+  const book = await api.createProject({ title: recipe.title, sizeId: recipe.sizeId, printerId: recipe.printerId, bindingId: recipe.bindingId });
+  created(book.doc.id);
+  await importInto(book.doc.id, folder, onProgress);
+  onProgress('Putting the book together…');
+  const byFile = new Map((await api.assets(book.doc.id)).map((a) => [a.fileName, a.id]));
+  const doc = { ...withPhotos(recipe.doc, byFile), id: book.doc.id, title: recipe.title } as BookDocument;
+  await save(doc, book.revision);
+  return doc.id;
 }
 
 interface TeaRecipe {
@@ -219,14 +197,7 @@ interface TeaRecipe {
  */
 async function makeTeaPoster(onProgress: (text: string) => void, created: Created): Promise<string> {
   const recipe = teaRecipe as unknown as TeaRecipe;
-  const files: File[] = [];
-  for (const [i, name] of recipe.photos.entries()) {
-    onProgress(`Fetching the tea poster's photos… ${i + 1} / ${recipe.photos.length}`);
-    const r = await fetch(`${BASE}tea/${name}`);
-    if (!r.ok) throw new Error(`Couldn't load ${name}`);
-    files.push(new File([await r.arrayBuffer()], name, { type: 'image/webp' }));
-  }
-  const folder = api.web!.registerFiles(files);
+  const folder = await fetchPhotos('tea/', recipe.photos, "the tea poster's photos", onProgress);
   onProgress('Making the tea poster…');
   const poster = await api.createProject({ title: recipe.title, sizeId: recipe.sizeId, product: 'poster' });
   created(poster.doc.id);

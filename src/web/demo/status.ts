@@ -5,18 +5,23 @@ const KEY = 'photobook:demo';
 const EVENT = 'photobook:demo';
 
 export interface DemoIds {
-  /** Amalfi Coast, the travel journal. */
+  /** China 2026, a real trip book. */
   book?: string;
-  /** Lemon grove, the auto-collage poster. */
-  poster?: string;
   /** Japanese teas, the hand-made poster. */
   tea?: string;
+  /** Which demo this is. Before 2 the book was the made-up Amalfi Coast trip, with a Lemon grove poster. */
+  version?: number;
+  /** The Lemon grove poster of a version 1 demo, taken away when the demo is updated. */
+  poster?: string;
 }
 
-export type DemoPiece = keyof DemoIds;
-export const DEMO_PIECES: DemoPiece[] = ['book', 'poster', 'tea'];
+/** The demo's current version: a demo saved with an older one is replaced (see sample.ts). */
+export const DEMO_VERSION = 2;
+
+export type DemoPiece = 'book' | 'tea';
+export const DEMO_PIECES: DemoPiece[] = ['book', 'tea'];
 /** For the home page's placeholders while a piece is set up. */
-export const DEMO_TITLES: Record<DemoPiece, string> = { book: 'Amalfi Coast', poster: 'Lemon grove', tea: 'Japanese teas' };
+export const DEMO_TITLES: Record<DemoPiece, string> = { book: 'China 2026', tea: 'Japanese teas' };
 
 export function demoIds(): DemoIds | null {
   try {
@@ -35,7 +40,7 @@ export function saveDemoIds(ids: DemoIds) {
   changed();
 }
 
-export const isDemoProject = (id: string) => Object.values(demoIds() ?? {}).includes(id);
+export const isDemoProject = (id: string) => DEMO_PIECES.some((k) => demoIds()?.[k] === id);
 
 /** Which demo project this is, if any. */
 export const demoPieceOf = (id: string) => DEMO_PIECES.find((k) => demoIds()?.[k] === id) ?? null;

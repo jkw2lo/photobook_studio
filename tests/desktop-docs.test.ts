@@ -2,6 +2,8 @@
 // background photo moved into place with its own adjustments, and the demo's tea poster recipe.
 import { describe, expect, it } from 'vitest';
 import { backgroundFrame, gradeColor, gradeFromPreset, isNeutralGrade, maskPath } from '../src/core';
+import { existsSync } from 'node:fs';
+import book from '../src/web/demo/china-book.json';
 import recipe from '../src/web/demo/tea-poster.json';
 
 describe('desktop features, drawn on the web', () => {
@@ -29,5 +31,16 @@ describe('desktop features, drawn on the web', () => {
     const files = new Set(r.photos);
     const refs = [r.sheet.backgroundImage.assetId, ...r.sheet.elements.filter((e) => e.type === 'image').map((e) => e.assetId!)];
     expect(refs.every((ref) => ref.startsWith('file:') && files.has(ref.slice(5)))).toBe(true);
+  });
+
+  it('the China book recipe names a shipped demo photo for every photo it uses', () => {
+    const r = book as unknown as { photos: string[]; doc: unknown };
+    const files = new Set(r.photos);
+    const refs = [...JSON.stringify(r.doc).matchAll(/"file:([^"]+)"/g)].map((m) => m[1]);
+    expect(refs.length).toBeGreaterThan(50);
+    expect(refs.every((f) => files.has(f))).toBe(true);
+    expect(r.photos.every((f) => existsSync(`src/web/public/demo/china/${f}`))).toBe(true);
+    // Photo ids from the desktop library never ship: only file names.
+    expect(JSON.stringify(r.doc)).not.toMatch(/"assetId":"[0-9a-f]{8}-/);
   });
 });

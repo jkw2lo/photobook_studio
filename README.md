@@ -10,7 +10,7 @@ A local-first editor for photobooks and coffee-table books: import a folder of p
 - **Safari and Firefox:** imported photos are copied into the browser's storage. Linked folders and the Shelf need Chrome or Edge. Safari opens HEIC photos; other browsers need them converted to JPEG first.
 - **Back up your books.** Browsers can clear site data (low disk space, "clear browsing data"). The download button on each book saves one `.photobook` file with its pages and photos; **Restore from backup…** on the home page brings it back, in any browser.
 - Print PDFs (interior + cover, verified), poster images and the web flipbook are all made in the browser.
-- **Demo:** every visitor has three sample projects (a travel book and two posters), marked Demo on the home page and resettable; visitors arriving from the portfolio (`?from=portfolio`) are offered a short walk-through. The trip's photos are made-up illustrations (`npm run demo-photos` regenerates them).
+- **Demo:** every visitor has two real sample projects, the China 2026 trip book and the Japanese teas poster, marked Demo on the home page and resettable; visitors arriving from the portfolio (`?from=portfolio`) are offered a short walk-through. `npm run demo-book -- <project id>` remakes the book from a project in the desktop app.
 
 The home page lists what differs from the local app, and [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md#web-version) has the details. To build it yourself: `npm run build:pages` (output in `dist/pages`); `npm run preview:pages` serves it at http://localhost:5190/photobook_studio/. Pushes to `main` deploy it with GitHub Actions (`.github/workflows/pages.yml`). How it works: [docs/WEB_VERSION.md](docs/WEB_VERSION.md).
 
